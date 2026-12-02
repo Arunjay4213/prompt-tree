@@ -15,7 +15,7 @@ When you are done, you collect the best answers and excerpts from any branch and
 
 ## Try it in one minute
 
-You need Node 22 or newer and pnpm.
+You need Node 22 or newer and pnpm (`npm install -g pnpm` if you do not have it).
 
 ```sh
 git clone https://github.com/Arunjay4213/prompt-tree.git

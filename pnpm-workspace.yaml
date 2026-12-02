@@ -1,0 +1,6 @@
+# pnpm settings. The packages line keeps pnpm 9 working; allowBuilds lets esbuild run its install script (pnpm 11 and later fail the install without it).
+packages:
+  - .
+
+allowBuilds:
+  esbuild: true
