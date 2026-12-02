@@ -4,6 +4,7 @@ import type { Thread } from "../../shared/api";
 import { askEach, branchFromLastTurn, branchOff, continueHere, selectModels, selectOpenConversation, setDraft, useStore } from "../store";
 import { answerOptions, offeredOptions, refersToEach } from "../text";
 import * as tree from "../tree";
+import { useLayout } from "./layout";
 import { ModelPicker } from "./ModelPicker";
 import { Button, LiveDot } from "./ui";
 
@@ -91,6 +92,9 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
   const options = splitting ? splitOptions : offered.length > 0 ? offered : refersToEach(draft) ? detected : NO_OPTIONS;
   const ref = useRef<HTMLTextAreaElement>(null);
   const pickerShown = useStore((s) => selectModels(s).length > 1);
+  // Compact (a phone): no key hints (no keyboard shortcuts on a touch screen), and the model picker
+  // gets a row of its own above the buttons, so its name is never cut to a letter.
+  const compact = useLayout() === "compact";
   const blocked = BLOCKED_REASON[mode];
   const empty = draft.trim() === "";
   const canAskEach = mode === "open" || mode === "splitting" ? options.length >= 2 : false;
@@ -142,7 +146,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
     return () => observer.disconnect();
   }, []);
   // The level belongs to one layout (row width and buttons); a new layout starts again from 0.
-  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}`;
+  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}|${compact}`;
   const [fitted, setFitted] = useState<{ key: string; squeeze: Squeeze }>({ key: "", squeeze: 0 });
   const squeeze: Squeeze = fitted.key === layoutKey ? fitted.squeeze : 0;
   useLayoutEffect(() => {
@@ -157,7 +161,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
     const status = row.querySelector<HTMLElement>('[data-testid="composer-splitting"] .truncate');
     const leftNeed = status
       ? Math.min(status.scrollWidth + 14, row.clientWidth * 0.5)
-      : !pickerShown
+      : !pickerShown || compact
         ? 0
         : squeeze >= 3
           ? PICKER_MIN
@@ -189,12 +193,12 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
   };
 
   const size = squeeze >= 4 ? "sm" : "md";
-  const hint = (step: Squeeze, text: string) => (squeeze >= step ? undefined : text);
+  const hint = (step: Squeeze, text: string) => (compact || squeeze >= step ? undefined : text);
   // The shortcut is in the tooltip too, because a narrow panel drops the key hint.
   const askTip = `Asks this question about every option, each in its own card (Ctrl+Shift+Enter): ${options.join("; ")}`;
 
   return (
-    <div data-testid="composer" className="shrink-0 overflow-hidden border-t border-line px-6 py-4 [scrollbar-gutter:stable]">
+    <div data-testid="composer" className={`shrink-0 overflow-hidden border-t border-line py-4 [scrollbar-gutter:stable] ${compact ? "px-4" : "px-6"}`}>
       <div className="mx-auto max-w-[760px]">
         <div className="rounded-cell border border-line transition-colors focus-within:border-fg has-[textarea:disabled]:bg-surface/40">
           <textarea
@@ -210,7 +214,12 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
             className="block min-h-[48px] w-full resize-none bg-transparent px-3 py-3 text-[16px] leading-[1.5] text-fg outline-none placeholder:text-muted disabled:cursor-not-allowed"
           />
         </div>
-        <div ref={rowRef} className="@container mt-3 flex items-center gap-3">
+        {compact && pickerShown && mode !== "splitting" && (
+          <div className="mt-2 flex min-w-0">
+            <ModelPicker className="-ml-2 max-w-full" />
+          </div>
+        )}
+        <div ref={rowRef} className={`@container flex items-center gap-3 ${compact && pickerShown ? "mt-2" : "mt-3"}`}>
           <div className="flex min-w-0 flex-1 items-center">
             {mode === "splitting" ? (
               <span data-testid="composer-splitting" className="label-sm flex min-w-0 items-center gap-2 text-fg">
@@ -218,7 +227,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
                 <span className="truncate">Splitting across {options.length} options</span>
               </span>
             ) : (
-              pickerShown && <ModelPicker className="-ml-2 max-w-[min(100%,40cqw)]" />
+              pickerShown && !compact && <ModelPicker className="-ml-2 max-w-[min(100%,40cqw)]" />
             )}
           </div>
           <div ref={rightRef} className="flex shrink-0 items-center gap-2">

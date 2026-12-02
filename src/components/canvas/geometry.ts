@@ -133,6 +133,30 @@ export function fitViewport(boxes: Box[], width: number, height: number): Viewpo
   return rounded({ x: place(minX, maxX, availW, width), y: place(minY, maxY, availH, height), zoom });
 }
 
+// The view a conversation opens with: the whole tree, from its top left corner, at the largest zoom
+// up to OPEN_MAX_ZOOM that fits it (never below MIN_ZOOM). A tree that fits at OPEN_MAX_ZOOM opens
+// exactly as before (top left, zoom 0.8); a wider one opens zoomed out so every card is on screen.
+export const OPEN_MAX_ZOOM = 0.8;
+export function openViewport(boxes: Box[], width: number, height: number, padding: number): ViewportValue | null {
+  if (boxes.length === 0) return null;
+  const minX = Math.min(...boxes.map((b) => b.x));
+  const minY = Math.min(...boxes.map((b) => b.y));
+  const maxX = Math.max(...boxes.map((b) => b.x + b.width));
+  const maxY = Math.max(...boxes.map((b) => b.y + b.height));
+  const fit = Math.min((width - 2 * padding) / (maxX - minX), (height - 2 * padding) / (maxY - minY));
+  const zoom = Math.min(OPEN_MAX_ZOOM, Math.max(MIN_ZOOM, fit));
+  return rounded({ x: padding - minX * zoom, y: padding - minY * zoom, zoom });
+}
+
+// Whether every box is fully inside the view (then the minimap has nothing to show and is left out).
+export function allInView(boxes: Box[], view: ViewportValue, width: number, height: number): boolean {
+  return boxes.every((b) => {
+    const left = b.x * view.zoom + view.x;
+    const top = b.y * view.zoom + view.y;
+    return left >= 0 && top >= 0 && left + b.width * view.zoom <= width && top + b.height * view.zoom <= height;
+  });
+}
+
 // The expo-out easing used for every canvas motion (the --ease-out-expo token as a function).
 export function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);

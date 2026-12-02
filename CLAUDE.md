@@ -128,7 +128,13 @@ The numbers are computed from the tree, never stored.
 - A branch card is placed so that its header lines up with the turn it leaves from whenever there is room, so the first branch of a turn connects with a straight line. Later branches stack below without overlap.
 - Selecting a card marks it and the path of cards and edges back to the root. That path is exactly the context the model sees.
 - Below about 55% zoom the turn text is unreadable, so each card shows its title in large type instead (same card size, so nothing moves).
-- Opening a conversation shows the root card at a readable zoom. It never shrinks the whole tree to fit unless the user presses Fit view.
+- Opening a conversation shows the whole tree from its top left corner, at the largest zoom up to 0.8 that fits it (never below 0.35), so the tree is usable on a narrow canvas without pressing Fit view. After that the view is never refit unless the user presses Fit view.
+- The minimap is shown only while some card is outside the view, and never in the compact layout.
+
+### Layout
+
+- Wide layout from 820px window width: sidebar, canvas and panel side by side. The sidebar starts collapsed below 1400px, and the top bar then offers New conversation.
+- Compact layout below 820px (phones): the top bar's Tree / Thread switch shows either the canvas or the panel on the whole screen (`CompactView`). Tapping a card, or sending a conversation's first question, shows the thread. The sidebar slides over the screen and closes when a conversation is picked. See `DESIGN.md`, "Compact layout".
 
 ### Sending
 

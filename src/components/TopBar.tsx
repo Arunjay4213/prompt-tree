@@ -1,16 +1,20 @@
-import { ChevronsDownUp, ChevronsUpDown, Maximize, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Maximize, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  newConversation,
   renameConversation,
   requestFit,
+  setCompactView,
   selectOpenConversation,
   selectOpenSaveState,
   setAllCardViews,
   toggleSidebar,
   selectModels,
   useStore,
+  type CompactView,
   type SaveState,
 } from "../store";
+import { useLayout } from "./layout";
 import { plural } from "../text";
 import * as tree from "../tree";
 import { serverMode, type ServerMode } from "./serverMode";
@@ -39,6 +43,10 @@ const SAVE_DOT = 6;
 
 export function TopBar() {
   const sidebar = useSidebarDisplay();
+  const layout = useLayout();
+  const compactView = useStore((s) => s.compactView);
+  // With the sidebar out of sight its New conversation button is too, so the bar offers one (wide layout).
+  const newShown = layout === "wide" && sidebar !== "shown";
   // Narrow slices: the bar must not redraw while answer text streams in.
   const convId = useStore((s) => s.openId);
   const hasConv = useStore((s) => selectOpenConversation(s) !== undefined);
@@ -75,6 +83,7 @@ export function TopBar() {
       const level = FITS.indexOf(f);
       const title = showTree && level < 3 ? Math.max(TITLE_MIN, width("title")) : TITLE_MIN;
       const items = [TOGGLE, title, SPACER_MIN, right.offsetWidth];
+      if (newShown) items.push(TOGGLE);
       if (showTree && level < 1) items.push(width("counts"));
       if (mode && level < 4) items.push(width(level < 2 ? "tag-full" : "tag-short"));
       if (showTree && level < 3) items.push(width("save"));
@@ -103,6 +112,7 @@ export function TopBar() {
         disabledReason={sidebar === "no-room" ? "No room for the sidebar: make the window wider or the panel narrower" : null}
         onClick={toggleSidebar}
       />
+      {newShown && <IconButton icon={Plus} label="New conversation (Alt+N)" data-testid="topbar-new" onClick={newConversation} />}
       {showTree && convId ? (
         <>
           <TitleEditor key={convId} title={title} rawTitle={rawTitle} />
@@ -121,10 +131,19 @@ export function TopBar() {
       {mode && level < 4 && <ModeTag mode={mode} short={level >= 2} />}
       {showTree && level < 5 && <SaveState save={save} dot={level >= 3} />}
       <div ref={rightRef} className="flex shrink-0 items-center gap-2">
-        <span className="mx-1 h-4 w-px shrink-0 bg-line-soft" aria-hidden />
-        <IconButton icon={ChevronsDownUp} label="Fold all cards" disabledReason={noTree} onClick={() => setAllCardViews("folded")} />
-        <IconButton icon={ChevronsUpDown} label="Open all cards" disabledReason={noTree} onClick={() => setAllCardViews("open")} />
-        <IconButton icon={Maximize} label="Fit view" disabledReason={noTree} onClick={requestFit} />
+        {layout === "compact" ? (
+          <>
+            {showTree && <ViewSwitch view={compactView} />}
+            {(!showTree || compactView === "tree") && <IconButton icon={Maximize} label="Fit view" disabledReason={noTree} onClick={requestFit} />}
+          </>
+        ) : (
+          <>
+            <span className="mx-1 h-4 w-px shrink-0 bg-line-soft" aria-hidden />
+            <IconButton icon={ChevronsDownUp} label="Fold all cards" disabledReason={noTree} onClick={() => setAllCardViews("folded")} />
+            <IconButton icon={ChevronsUpDown} label="Open all cards" disabledReason={noTree} onClick={() => setAllCardViews("open")} />
+            <IconButton icon={Maximize} label="Fit view" disabledReason={noTree} onClick={requestFit} />
+          </>
+        )}
       </div>
       {/* Invisible copies of the parts that can shrink, so their full widths can be measured. */}
       <div ref={sizerRef} aria-hidden className="pointer-events-none invisible absolute top-0 left-0 flex w-0 items-start gap-2 overflow-hidden">
@@ -151,6 +170,28 @@ export function TopBar() {
         </span>
       </div>
     </header>
+  );
+}
+
+// The compact layout's switch between the tree (the canvas) and the open card's thread (the panel).
+function ViewSwitch({ view }: { view: CompactView }) {
+  const option = (value: CompactView, text: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={view === value}
+      data-testid={`view-${value}`}
+      onClick={() => setCompactView(value)}
+      className={`label-sm h-[26px] rounded-[3px] px-2.5 transition-colors ${view === value ? "bg-fg text-bg" : "text-muted hover:text-fg"}`}
+    >
+      {text}
+    </button>
+  );
+  return (
+    <div role="tablist" aria-label="Show" className="flex shrink-0 items-center rounded-cell border border-line p-[2px]">
+      {option("tree", "Tree")}
+      {option("panel", "Thread")}
+    </div>
   );
 }
 

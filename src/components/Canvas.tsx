@@ -22,6 +22,8 @@ import {
   laneOffsets,
   fitViewport,
   fitsAboveObstacles,
+  openViewport,
+  OPEN_MAX_ZOOM,
   portX,
   prefersReducedMotion,
   revealViewport,
@@ -31,6 +33,7 @@ import {
 import { cardInDirection, isArrowKey, isTypingTarget } from "./canvas/keyboard";
 import { Minimap } from "./canvas/Minimap";
 import { ThreadCard, type PathState } from "./ThreadCard";
+import { useLayout } from "./layout";
 import { IconButton } from "./ui";
 
 // The card width for CSS (canvas.css and the loading skeleton), from the one constant in tree.ts.
@@ -40,6 +43,9 @@ document.documentElement.style.setProperty("--card-width", `${tree.CARD_WIDTH}px
 // measure themselves before the first paint.
 const FALLBACK_HEIGHT = 120;
 const VIEW_MS = 400;
+// Space kept around the tree in the view a conversation opens with (less on a narrow canvas).
+const OPEN_PADDING = 48;
+const OPEN_PADDING_NARROW = 16;
 const NO_NODES: never[] = [];
 
 // "measuring": rendered invisibly so it can be measured. "shown": placed and visible.
@@ -100,6 +106,7 @@ function Flow({ convId }: { convId: string }) {
   const flow = useReactFlow();
   const storeApi = useReactFlowStoreApi();
   const gridRef = useRef<HTMLDivElement>(null);
+  const screen = useLayout();
 
   // Measured card sizes, reported by the cards before they paint.
   const [sizes, setSizes] = useState<Record<string, tree.CardSize>>({});
@@ -295,8 +302,9 @@ function Flow({ convId }: { convId: string }) {
   // the user pans or zooms, the card no longer fits, or another card is revealed.
   const follow = useRef<Follow>({ kind: "off" });
 
-  // On open, the root card is at the top left at zoom 0.8 (the default viewport). A remembered
-  // selection deeper in the tree is brought into view instead, without motion.
+  // On open, the whole tree is shown from its top left corner, zoomed out as far as needed to fit
+  // (between MIN_ZOOM and 0.8), so a narrow canvas still shows every card. If even that leaves the
+  // remembered selection off screen, it is brought into view, without motion.
   const opened = useRef(false);
   const handledTick = useRef(useStore.getState().viewRequest?.tick ?? 0);
   useLayoutEffect(() => {
@@ -305,8 +313,10 @@ function Flow({ convId }: { convId: string }) {
     if (width === 0 || height === 0) return;
     if (!opened.current) {
       opened.current = true;
+      const start = openViewport(boxes, width, height, width < 600 ? OPEN_PADDING_NARROW : OPEN_PADDING);
+      if (start) flow.setViewport(start);
       const box = selectedId && selectedId !== tree.rootThread(conv).id ? boxOf(selectedId) : undefined;
-      if (box) moveView(revealViewport(box, flow.getViewport(), width, height, obstacles()), 0);
+      if (box) moveView(revealViewport(box, start ?? flow.getViewport(), width, height, obstacles()), 0);
     }
     if (viewRequest && viewRequest.tick > handledTick.current) {
       handledTick.current = viewRequest.tick;
@@ -429,7 +439,7 @@ function Flow({ convId }: { convId: string }) {
       <ReactFlow
         nodes={NO_NODES}
         edges={NO_NODES}
-        defaultViewport={{ x: 48, y: 48, zoom: 0.8 }}
+        defaultViewport={{ x: OPEN_PADDING, y: OPEN_PADDING, zoom: OPEN_MAX_ZOOM }}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
         panOnScroll
@@ -494,7 +504,7 @@ function Flow({ convId }: { convId: string }) {
           <Controls />
         </Panel>
         <Panel position="bottom-right">
-          <Minimap cards={boxes} selectedId={selectedId} />
+          <Minimap cards={boxes} selectedId={selectedId} compact={screen === "compact"} />
         </Panel>
       </ReactFlow>
     </div>

@@ -1,6 +1,7 @@
 import { CornerDownRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { selectOpenConversation, sendFirstPrompt, setDraft, useStore } from "../store";
+import { useLayout } from "./layout";
 import { ModelPicker } from "./ModelPicker";
 import { Button, ICON, Label, LabelSm } from "./ui";
 
@@ -13,6 +14,7 @@ const STEPS = [
 // The start screen of a blank conversation: one question starts the tree.
 // Its text is the root thread's draft, so it survives switching away and back (and a reload).
 export function StartBox() {
+  const compact = useLayout() === "compact";
   const rootId = useStore((s) => selectOpenConversation(s)?.threads[0]?.id ?? "");
   const text = useStore((s) => s.drafts[rootId] ?? "");
   const setText = (value: string) => setDraft(rootId, value);
@@ -39,11 +41,11 @@ export function StartBox() {
 
   return (
     <div className="grid-surface scroll-y h-full">
-      <div className="flex min-h-full flex-col items-center justify-center px-6 py-12">
+      <div className="flex min-h-full flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
         <div className="ticks w-full max-w-[640px] rounded-cell border border-line bg-bg">
           <div className="px-6 pt-6 pb-4">
             <Label>New conversation</Label>
-            <h1 className="mt-3 text-[44px] leading-[1.05] font-normal tracking-[-0.04em]">What do you want to explore?</h1>
+            <h1 className="mt-3 text-[34px] leading-[1.05] sm:text-[44px] font-normal tracking-[-0.04em]">What do you want to explore?</h1>
             <textarea
               ref={ref}
               value={text}
@@ -75,16 +77,16 @@ export function StartBox() {
           <div className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
             <div className="flex min-w-0 items-center gap-3">
               <ModelPicker className="-ml-2 max-w-[260px]" />
-              <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>
+              {!compact && <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>}
             </div>
             <Button variant="primary" disabledReason={empty ? "Write a question first" : null} onClick={send}>
               Start
             </Button>
           </div>
         </div>
-        <ol className="mt-8 grid w-full max-w-[640px] grid-cols-3 border-t border-line">
+        <ol className="mt-8 grid w-full max-w-[640px] grid-cols-1 border-t border-line sm:grid-cols-3">
           {STEPS.map((step) => (
-            <li key={step.n} className="border-l border-line-soft pt-4 pr-4 pl-6 first:border-l-0">
+            <li key={step.n} className="border-t border-line-soft pt-4 pr-4 pb-4 first:border-t-0 sm:border-t-0 sm:border-l sm:pb-0 sm:pl-6 sm:first:border-l-0">
               <Label>
                 <span className="num text-fg">{step.n}</span>
                 <span className="ml-3">{step.name}</span>
