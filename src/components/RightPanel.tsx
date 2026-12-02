@@ -14,6 +14,7 @@ import {
 import * as tree from "../tree";
 import { OutputPanel } from "./OutputPanel";
 import { ThreadPanel } from "./ThreadPanel";
+import { useLayout } from "./layout";
 import { IconButton, Skeleton } from "./ui";
 
 // hidden: the start screen of a blank conversation is shown, the panel sits off screen.
@@ -24,7 +25,11 @@ type Drag = { kind: "idle" } | { kind: "dragging"; startX: number; startWidth: n
 // The right column: the THREAD / OUTPUT tab strip, the tab body, and the resize handle on its left edge.
 // The outer box animates its width between 0 and the panel width, so the panel slides in from the right
 // while the canvas column narrows with it. The first presence after load is applied without motion.
+// In the compact layout the panel instead fills the canvas area while the top bar's switch shows it,
+// with no resize handle and no reading mode.
 export function RightPanel() {
+  const layout = useLayout();
+  const compactView = useStore((s) => s.compactView);
   const width = useStore((s) => s.panelWidth);
   // Plain values only, so streamed text does not re-render the panel shell.
   const convId = useStore((s) => selectOpenConversation(s)?.id);
@@ -50,6 +55,33 @@ export function RightPanel() {
     if (convId !== undefined) settled.current = true;
   }, [convId]);
   const animate = settled.current && drag.kind === "idle";
+
+  if (layout === "compact") {
+    const onScreen = presence === "shown" && compactView === "panel";
+    return (
+      <aside
+        aria-label="Thread and output"
+        inert={!onScreen}
+        data-testid="compact-panel"
+        className={`absolute inset-0 z-10 flex-col bg-bg ${onScreen ? "flex" : "hidden"}`}
+      >
+        <div role="tablist" aria-label="Panel" className="flex h-12 shrink-0 items-stretch gap-6 border-b border-line px-4">
+          {convId !== undefined && presence === "shown" && (
+            <>
+              <Tab tab="thread" active={tab === "thread"} testId="tab-thread">
+                Thread
+              </Tab>
+              <Tab tab="output" active={tab === "output"} testId="tab-output">
+                Output
+                <ClipCount conversationId={convId} count={clipCount} />
+              </Tab>
+            </>
+          )}
+        </div>
+        {convId === undefined || presence === "hidden" ? null : tab === "thread" ? <ThreadPanel /> : <OutputPanel />}
+      </aside>
+    );
+  }
 
   return (
     <div

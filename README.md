@@ -111,6 +111,10 @@ Each earlier generation has an **Open card** button.
 
 The `...` menu next to a card's title has **Collapse card** (show only its title on the map) and **Hide branches** (hide every card that comes from it).
 **Fold all cards**, **Open all cards** and **Fit view** are in the top bar.
+A conversation opens with the whole tree in view, zoomed out as far as the window needs.
+
+In a window narrower than 820px, the tree and the thread take turns on the screen.
+Switch between them with **Tree** and **Thread** in the top bar, or tap a card to open its thread.
 
 ### Changing your mind
 

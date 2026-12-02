@@ -3,7 +3,7 @@
 
 import { useReactFlow, useViewportStore } from "@xyflow/react";
 import { useRef, type PointerEvent } from "react";
-import type { Box } from "./geometry";
+import { allInView, type Box } from "./geometry";
 
 // idle: the pointer is not pressed on the minimap. dragging: the view follows that pointer.
 type MinimapDrag = { kind: "idle" } | { kind: "dragging"; pointerId: number };
@@ -12,7 +12,9 @@ const WIDTH = 158;
 const HEIGHT = 108;
 const PAD = 8;
 
-export function Minimap({ cards, selectedId }: { cards: (Box & { id: string })[]; selectedId: string | null }) {
+// The minimap is left out while every card is in view (it would only cover cards), and always on a
+// compact (phone) screen, where it would take too much of the canvas.
+export function Minimap({ cards, selectedId, compact }: { cards: (Box & { id: string })[]; selectedId: string | null; compact: boolean }) {
   const [vx, vy, zoom] = useViewportStore((s) => s.transform);
   const paneWidth = useViewportStore((s) => s.width);
   const paneHeight = useViewportStore((s) => s.height);
@@ -43,6 +45,7 @@ export function Minimap({ cards, selectedId }: { cards: (Box & { id: string })[]
     void flow.setViewport({ x: Math.round(paneWidth / 2 - fx * zoom), y: Math.round(paneHeight / 2 - fy * zoom), zoom });
   };
 
+  if (compact || allInView(cards, { x: vx, y: vy, zoom }, paneWidth, paneHeight)) return null;
   const v = toMap(view);
   return (
     <div className="pt-minimap">

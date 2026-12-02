@@ -122,17 +122,29 @@ Full window, no page scroll. Three columns separated by 1px `line` hairlines. Al
 │ 248px        ├───────────────────────────────────────────┤ THREAD   OUTPUT 3    │
 │              │                                           ├──────────────────────┤
 │              │ Canvas                                    │ Panel body           │
-│              │                                           │ 560px, resizable     │
-│              │                                           │ 380 to 60% of window │
+│              │                                           │ 460-760, resizable   │
+│              │                                           │ 380 to 70% of window │
 │              │                                           ├──────────────────────┤
 │              │                                           │ Composer             │
 └──────────────┴───────────────────────────────────────────┴──────────────────────┘
 ```
 
 - The sidebar can be collapsed with a button in the top bar (it slides out, 250ms). The state is remembered.
-- Reading mode: a ghost icon button at the right end of the tab strip switches the panel between its normal width and a wide reading width (60% of the window, at most 960px), with a 300ms expo transition. The choice is remembered. In reading mode the text column inside the panel is at most 760px wide and centered, so lines stay a comfortable length.
+- Reading mode: a ghost icon button at the right end of the tab strip switches the panel between its normal width and a wide reading width (70% of the window), with a 300ms expo transition. The choice is remembered. In reading mode the text column inside the panel is at most 760px wide and centered, so lines stay a comfortable length.
 - The right panel is resized by dragging its left edge (a 6px invisible grab zone; the hairline turns fg on hover and while dragging). The width is remembered.
-- Minimum supported window: 1100 by 640. Below 1100 wide the sidebar starts collapsed.
+- Below 1400 wide the sidebar starts collapsed, so the canvas has room for the tree. While the sidebar is not shown, the top bar has a New conversation icon button next to the sidebar toggle.
+- Wide layout from 820px. Below 820 (phones, narrow tablets) the compact layout below applies.
+
+### Compact layout (below 820px)
+
+- One column: the top bar, then either the canvas or the panel, filling the rest of the screen.
+- A two-option switch at the right of the top bar, `TREE` and `THREAD` (mono small labels; the chosen one fg on `bg` text, the other muted), picks which one is shown. It opens on the tree.
+- Tapping a card on the canvas opens its thread (the switch moves to `THREAD`). Sending the first question of a new conversation also shows the thread, so the answer is seen arriving.
+- The panel keeps its THREAD / OUTPUT tabs. It has no resize handle and no reading mode.
+- The sidebar starts collapsed and slides in over the screen with an `overlay` backdrop; tapping the backdrop, a conversation or New conversation closes it.
+- The top bar drops Fold all and Open all, and shows Fit view only with the tree.
+- There is no minimap. The composer drops its key hints, and the model picker sits on its own row above the buttons.
+- The start box heading is 34px, its key hint label is dropped, and the three steps under it stack.
 
 ### Sidebar
 
@@ -159,7 +171,7 @@ In demo mode or no-key mode a tag sits before the save state (`DEMO MODE`, or `N
 - Zoom range 0.35 to 1.5. Pan by dragging the background or two-finger scroll. Zoom with pinch or Ctrl+scroll.
 - Bottom-left: a vertical control group (zoom in, zoom out, fit) as joined ghost buttons in a `bg` box with a `line` border.
 - The React Flow attribution stays on (hiding it prints a console warning in development). It is restyled as a quiet mono small label in faint color with no background, 8px inside the top-right corner of the canvas.
-- Bottom-right: a minimap, 160 by 110, `bg` background, `line` border, cards as `line` rectangles, the selected card fg, the viewport as a 1px fg outline. No colored mask.
+- Bottom-right: a minimap, 160 by 110, `bg` background, `line` border, cards as `line` rectangles, the selected card fg, the viewport as a 1px fg outline. No colored mask. It is shown only while some card is outside the view: with the whole tree on screen it would only cover cards.
 
 ### Card
 
@@ -198,7 +210,7 @@ Width 380. Background `bg`. Border 1px `line`. Radius 6. No shadow.
 
 - Columns: card width 380, column gap 72. Rows: at least 24 between cards in the same column.
 - A branch card's header center lines up with the port of the turn it leaves from when there is room, so the first branch of a turn is joined by one straight horizontal line. Otherwise it sits 24 below the card above it and the edge steps down.
-- When a conversation opens, the view shows the root card at the top left with 48px of margin at zoom 1 (or the saved selection's card). It does not shrink the tree to fit.
+- When a conversation opens, the view shows the whole tree from its top left corner with 48px of margin (16px on a canvas narrower than 600px), at the largest zoom up to 0.8 that fits it, and never below 0.35. A small tree opens at 0.8; a wide tree on a narrow canvas opens in overview mode with every card on screen. If the saved selection is still off screen, it is brought into view.
 - Fit view (the button) fits the whole visible tree, zoom between 0.35 and 1.
 
 ### Overview mode (zoom below 0.55)
@@ -220,7 +232,7 @@ Switching between the two looks is a 150ms cross-fade, and it never changes the 
 
 - Card position changes: 350ms expo on the transform.
 - Card height changes while streaming are immediate (text grows naturally), and the cards below follow with the position animation.
-- A new or newly selected card that is outside the view is brought into view by a smooth pan (400ms), without changing the zoom. Never refit the whole tree unless the user presses Fit view.
+- A new or newly selected card that is outside the view is brought into view by a smooth pan (400ms), without changing the zoom. After a conversation has opened, the whole tree is never refit unless the user presses Fit view.
 - With `prefers-reduced-motion: reduce`, all of this is instant.
 
 ### Keyboard on the canvas
@@ -374,7 +386,7 @@ The look stays the same (light, hairlines, one accent). What changes is that the
 
 ### Reading
 
-- The conversation is the main column. The right panel's default width is half of the area to the right of the sidebar, never less than 560 and never more than 820. The person can still resize it from 380 up to 70% of the window, and reading mode jumps to that 70%.
+- The conversation is the main column. The right panel's default width is 44% of the area to the right of the sidebar, never less than 460 and never more than 760, so the canvas keeps the larger part. The person can still resize it from 380 up to 70% of the window, and reading mode jumps to that 70%.
 - Reading sizes: answer text 16px with line height 1.65; the prompt 16px weight 500; headings inside answers 22, 19 and 17px; code 13px.
 - When a conversation opens, the canvas shows the root card at zoom 0.8 (the canvas is the map; the panel is for reading).
 

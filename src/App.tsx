@@ -6,11 +6,13 @@ import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
 import { StartBox } from "./components/StartBox";
 import { TopBar } from "./components/TopBar";
+import { useLayout } from "./components/layout";
 import { Button, Label, Skeleton, TipProvider, Toast } from "./components/ui";
 import { boot, flushSavesOnHide, leavingLosesWork, newConversation, retryOpen, selectOpenConversation, useStore } from "./store";
 import * as tree from "./tree";
 
 export function App() {
+  const layout = useLayout();
   useEffect(() => {
     void boot();
     const onKeyDown = (e: KeyboardEvent) => {
@@ -50,10 +52,11 @@ export function App() {
           <ConflictBar />
           <div className="relative min-h-0 flex-1">
             <CenterView />
+            {layout === "compact" && <RightPanel />}
             <Toast />
           </div>
         </main>
-        <RightPanel />
+        {layout === "wide" && <RightPanel />}
       </div>
     </TipProvider>
   );

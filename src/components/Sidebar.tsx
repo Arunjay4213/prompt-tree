@@ -1,14 +1,17 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import {
+  closeSidebarIfCompact,
   deleteConversation,
   newConversation,
   openConversation,
   reloadList,
   selectIsLive,
   selectOpenConversation,
+  setSidebar,
   useStore,
 } from "../store";
+import { useLayout } from "./layout";
 import { relativeTime } from "../text";
 import * as tree from "../tree";
 import { Button, ConfirmDialog, IconButton, Label, LabelSm, LiveDot, Skeleton, Tip } from "./ui";
@@ -35,6 +38,7 @@ function subscribeResize(onChange: () => void) {
 
 export function useSidebarDisplay(): SidebarDisplay {
   const view = useStore((s) => s.sidebar);
+  const layout = useLayout();
   const windowWidth = useSyncExternalStore(subscribeResize, () => window.innerWidth);
   const panelWidth = useStore((s) => s.panelWidth);
   // The right panel is hidden only while a blank conversation shows its start box (see RightPanel).
@@ -44,55 +48,67 @@ export function useSidebarDisplay(): SidebarDisplay {
   });
   const room = windowWidth - SIDEBAR_WIDTH - (panelHidden ? 0 : panelWidth) >= MAIN_MIN_WIDTH;
   if (view === "collapsed") return "collapsed";
+  // In the compact layout the sidebar lies over the screen, so it never takes room from the canvas.
+  if (layout === "compact") return "shown";
   return room ? "shown" : "no-room";
 }
 
 export function Sidebar() {
   const view = useSidebarDisplay();
+  const layout = useLayout();
   const [ask, setAsk] = useState<DeleteAsk>({ kind: "closed", title: "" });
+  const overlay = layout === "compact";
 
   return (
-    <aside
-      aria-label="Conversations"
-      inert={view !== "shown"}
-      className={`shrink-0 overflow-hidden transition-[width] duration-250 ease-out-expo ${view === "shown" ? "w-[248px]" : "w-0"}`}
-    >
-      <div className="flex h-full w-[248px] flex-col border-r border-line bg-bg">
-        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
-          <TreeMark />
-          <span className="text-[15px] font-medium tracking-[-0.01em]">prompt-tree</span>
+    <>
+      {overlay && view === "shown" && (
+        <div aria-hidden className="fixed inset-0 z-30 bg-overlay" onClick={() => setSidebar("collapsed")} />
+      )}
+      <aside
+        aria-label="Conversations"
+        inert={view !== "shown"}
+        className={`shrink-0 overflow-hidden transition-[width] duration-250 ease-out-expo ${view === "shown" ? "w-[248px]" : "w-0"} ${overlay ? "fixed inset-y-0 left-0 z-40" : ""}`}
+      >
+        <div className="flex h-full w-[248px] flex-col border-r border-line bg-bg">
+          <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
+            <TreeMark />
+            <span className="text-[15px] font-medium tracking-[-0.01em]">prompt-tree</span>
+          </div>
+          <div className="shrink-0 p-4">
+            <Button variant="primary" icon={Plus} keyHint="Alt+N" className="w-full" data-focus-target="new-conversation" onClick={() => {
+                newConversation();
+                closeSidebarIfCompact();
+              }}>
+              New conversation
+            </Button>
+          </div>
+          <div className="shrink-0 px-4 pb-2">
+            <Label>Conversations</Label>
+          </div>
+          <ConversationList
+            onAskDelete={(id, title) => setAsk({ kind: "asking", id, title })}
+          />
         </div>
-        <div className="shrink-0 p-4">
-          <Button variant="primary" icon={Plus} keyHint="Alt+N" className="w-full" data-focus-target="new-conversation" onClick={newConversation}>
-            New conversation
-          </Button>
-        </div>
-        <div className="shrink-0 px-4 pb-2">
-          <Label>Conversations</Label>
-        </div>
-        <ConversationList
-          onAskDelete={(id, title) => setAsk({ kind: "asking", id, title })}
+        <ConfirmDialog
+          open={ask.kind === "asking"}
+          onOpenChange={(open) => {
+            if (!open) setAsk((a) => ({ kind: "closed", title: a.title }));
+          }}
+          title="Delete this conversation?"
+          body={
+            <>
+              <span className="text-fg">{ask.title}</span> and every branch and clip in it
+              will be deleted. This cannot be undone.
+            </>
+          }
+          confirmLabel="Delete"
+          focusFallback="new-conversation"
+          onConfirm={() => {
+            if (ask.kind === "asking") void deleteConversation(ask.id);
+          }}
         />
-      </div>
-      <ConfirmDialog
-        open={ask.kind === "asking"}
-        onOpenChange={(open) => {
-          if (!open) setAsk((a) => ({ kind: "closed", title: a.title }));
-        }}
-        title="Delete this conversation?"
-        body={
-          <>
-            <span className="text-fg">{ask.title}</span> and every branch and clip in it
-            will be deleted. This cannot be undone.
-          </>
-        }
-        confirmLabel="Delete"
-        focusFallback="new-conversation"
-        onConfirm={() => {
-          if (ask.kind === "asking") void deleteConversation(ask.id);
-        }}
-      />
-    </aside>
+      </aside>
+    </>
   );
 }
 
@@ -183,7 +199,10 @@ const ListedRow = memo(function ListedRow({
       alert={alert}
       live={live}
       active={active}
-      onOpen={() => void openConversation(summary.id)}
+      onOpen={() => {
+        void openConversation(summary.id);
+        closeSidebarIfCompact();
+      }}
       onDelete={() => onAskDelete(summary.id, title)}
     />
   );

@@ -36,6 +36,11 @@ export type SplitState = { kind: "splitting"; conversationId: string; turnId: st
 // this browser started (conversationId null until that conversation exists).
 export type FirstUseTip = { kind: "dismissed" } | { kind: "pending"; conversationId: string | null };
 export type SidebarView = "shown" | "collapsed";
+// The window's layout. wide: sidebar, canvas and panel side by side. compact (a phone or a narrow
+// tablet): the canvas and the panel take turns on the whole screen, and the sidebar slides over them.
+export type Layout = "wide" | "compact";
+// In the compact layout, which of the two fills the screen: the canvas ("tree") or the panel.
+export type CompactView = "tree" | "panel";
 // A request for the canvas to move its view. The tick makes a repeated request a new one.
 // reveal: pan only if the card is off screen. center: center the card. fit: fit the whole visible tree.
 export type ViewRequest =
@@ -47,14 +52,22 @@ export type ToastState = { kind: "hidden"; text: string } | { kind: "shown"; tex
 
 export const PANEL_MIN_WIDTH = 380;
 const PANEL_MAX_SHARE = 0.7; // of the window: the widest the panel goes, and reading mode
-const PANEL_DEFAULT_MIN = 560;
-const PANEL_DEFAULT_MAX = 820;
+const PANEL_DEFAULT_SHARE = 0.44;
+const PANEL_DEFAULT_MIN = 460;
+const PANEL_DEFAULT_MAX = 760;
 const SIDEBAR_WIDTH = 248;
-// default: half of the area right of the sidebar, 560 to 820. set: a width the person dragged to.
+// default: 44% of the area right of the sidebar, 460 to 760, so the canvas keeps the larger part.
+// set: a width the person dragged to.
 export type PanelSize = { kind: "default" } | { kind: "set"; width: number };
 // normal: the panel at its size. reading: the panel at 70% of the window for reading.
 export type PanelMode = "normal" | "reading";
-const NARROW_WINDOW = 1100;
+// Below this window width the sidebar starts collapsed, so the canvas has room for the tree.
+const NARROW_WINDOW = 1400;
+const COMPACT_MAX_WIDTH = 820;
+
+export function layoutFor(windowWidth: number): Layout {
+  return windowWidth < COMPACT_MAX_WIDTH ? "compact" : "wide";
+}
 const TOAST_MS = 1800;
 
 type State = {
@@ -74,6 +87,7 @@ type State = {
   composerFocusTick: number;
   viewRequest: ViewRequest | null;
   sidebar: SidebarView;
+  compactView: CompactView;
   panelSize: PanelSize;
   panelMode: PanelMode;
   panelWidth: number; // the width the panel has now, from panelSize, panelMode and the window (panelWidthFor)
@@ -122,7 +136,7 @@ function panelWidthFor(size: PanelSize, mode: PanelMode, sidebar: SidebarView, w
   if (mode === "reading") return max;
   if (size.kind === "set") return clamp(size.width, PANEL_MIN_WIDTH, max);
   const area = windowWidth - (sidebar === "shown" ? SIDEBAR_WIDTH : 0);
-  return clamp(clamp(area / 2, PANEL_DEFAULT_MIN, PANEL_DEFAULT_MAX), PANEL_MIN_WIDTH, max);
+  return clamp(clamp(area * PANEL_DEFAULT_SHARE, PANEL_DEFAULT_MIN, PANEL_DEFAULT_MAX), PANEL_MIN_WIDTH, max);
 }
 
 function initialSidebar(): SidebarView {
@@ -158,6 +172,7 @@ export const useStore = create<State>(() => ({
   composerFocusTick: 0,
   viewRequest: null,
   sidebar: initialSidebar(),
+  compactView: "tree",
   panelSize: initialPanelSize(),
   panelMode: initialPanelMode(),
   panelWidth: panelWidthFor(initialPanelSize(), initialPanelMode(), initialSidebar(), window.innerWidth),
@@ -819,6 +834,11 @@ export function refreshPanelWidth() {
   if (panelWidth !== s.panelWidth) set({ panelWidth });
 }
 
+// In the compact layout the sidebar lies over the screen: it closes once a conversation is picked.
+export function closeSidebarIfCompact() {
+  if (layoutFor(window.innerWidth) === "compact" && get().sidebar === "shown") setSidebar("collapsed");
+}
+
 export function toggleSidebar() {
   setSidebar(get().sidebar === "shown" ? "collapsed" : "shown");
 }
@@ -879,6 +899,16 @@ export function goToThread(threadId: string, kind: "reveal" | "center" = "reveal
   selectThread(threadId);
   set({ tab: "thread" });
   requestView(threadId, kind);
+}
+
+// A card pressed on the canvas. In the compact layout its thread then fills the screen.
+export function openCardFromCanvas(threadId: string) {
+  goToThread(threadId);
+  if (layoutFor(window.innerWidth) === "compact") setCompactView("panel");
+}
+
+export function setCompactView(compactView: CompactView) {
+  set({ compactView });
 }
 
 export function setTab(tab: PanelTab) {
@@ -997,7 +1027,7 @@ export function sendFirstPrompt(prompt: string) {
   const result = tree.appendTurn(conv, rootId, prompt, chosenModel(), Date.now());
   writeConversation(conv.id, () => result.conv, "now");
   setDraft(rootId, "");
-  set({ selectedThreadId: rootId, tab: "thread" });
+  set({ selectedThreadId: rootId, tab: "thread", compactView: "panel" });
   const tip = get().tip;
   if (tip.kind === "pending" && tip.conversationId === null) {
     set({ tip: { kind: "pending", conversationId: conv.id } });

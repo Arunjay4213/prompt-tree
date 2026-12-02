@@ -8,7 +8,7 @@ import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { Clip, Thread, Turn } from "../../shared/api";
-import { branchFromTurn, goToThread, selectOpenConversation, toggleAnswerClip, toggleBranchesView, toggleCardView, useStore } from "../store";
+import { branchFromTurn, openCardFromCanvas, selectOpenConversation, toggleAnswerClip, toggleBranchesView, toggleCardView, useStore } from "../store";
 import { plainPreview, plural, promptPreview } from "../text";
 import * as tree from "../tree";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
@@ -99,7 +99,7 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
       aria-current={pathState === "selected" || undefined}
       className={`pt-card ${pathState === "selected" ? "ticks" : ""}`}
       style={kind === "turns" && !folded ? { minHeight: MIN_OPEN_CARD_HEIGHT } : undefined}
-      onClick={() => goToThread(threadId)}
+      onClick={() => openCardFromCanvas(threadId)}
     >
       <div className="pt-face">
         <CardHeader thread={thread} kind={kind} pathNumber={pathNumber} hiddenCount={hiddenCount} clipCount={clips.length} />
