@@ -18,6 +18,9 @@ const PIECES_END = "\n\n---\n\n";
 const REWRITE_START = "You rewrite one follow-up question";
 const OPTIONS_HEADER = "The options, in order:\n";
 const QUESTION_HEADER = "\n\n---\n\nThe follow-up question:\n";
+// Must match the start of SUMMARY_SYSTEM and the transcript headings of summaryRequest in src/tree.ts.
+const SUMMARY_START = "You summarise a conversation";
+const SUMMARY_TURN = /^## Question \d+\n\n([\s\S]*?)\n\n## Answer \d+\n\n([\s\S]*?)(?=\n\n## |(?![\s\S]))/gm;
 
 const GENERIC_ANSWER = [
   "Demo mode does not call a model, so this is a sample answer. It has the shape of a real one, so every feature can be tried on it.",
@@ -156,6 +159,25 @@ function rewriteReply(message: string): string {
   return JSON.stringify(titles.map((title) => (each.test(question) ? question.replace(each, title) : `For ${title}, ${lowered}`)));
 }
 
+// "Clean branch from a summary": demo mode writes no real summary, so it puts one together from the
+// transcript: each question's first line, and each answer's first sentence.
+function summaryReply(message: string): string {
+  const turns = [...message.matchAll(SUMMARY_TURN)].map((m) => ({ question: m[1]!, answer: m[2]! }));
+  const firstLine = (text: string) => text.split("\n").find((line) => line.trim() !== "" && !line.trim().startsWith(">"))?.trim() ?? text.trim();
+  const firstSentence = (text: string) => {
+    const plain = text.replace(/```[\s\S]*?```/g, " ").replace(/[#*`>|]/g, "").replace(/\s+/g, " ").trim();
+    return plain.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? plain.slice(0, 160);
+  };
+  return [
+    "### What was asked",
+    ...turns.map((t) => `- ${firstLine(t.question)}`),
+    "### What was established",
+    ...turns.map((t) => `- ${firstSentence(t.answer)}`),
+    "### What is still open",
+    "- Demo mode does not call a model, so this summary was put together from the first sentence of each answer. With an API key, the model writes it and lists the open points. Edit it before you start the branch.",
+  ].join("\n");
+}
+
 function chatReply(prompt: string): string {
   if (REPLAY === null) return GENERIC_ANSWER;
   const recorded = REPLAY.answersByPrompt.get(normal(prompt));
@@ -172,6 +194,7 @@ function replyFor(request: ProviderRequest): string {
   if (request.system?.startsWith(COMBINE_START)) return combineReply(prompt);
   if (request.system?.startsWith(CHECKLIST_START)) return checklistReply(prompt);
   if (request.system?.startsWith(REWRITE_START)) return rewriteReply(prompt);
+  if (request.system?.startsWith(SUMMARY_START)) return summaryReply(prompt);
   return chatReply(prompt);
 }
 

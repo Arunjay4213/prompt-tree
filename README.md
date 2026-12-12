@@ -112,6 +112,20 @@ Each earlier generation has an **Open card** button.
 
 ![A second-level branch open in the panel, with the earlier conversation above it and the generation dropdown open](docs/branch.png)
 
+### Seeing and changing what a branch sends
+
+**Context**, at the top right of the panel, shows exactly what your next message from the card sends to the model: every question and answer on its path, in order, each with a rough token count, and the total.
+It is built by the same function that builds the real request, so it cannot drift from what is sent.
+Token counts are estimates (about four characters per token).
+
+- **Leave out** takes a question and answer out of that card's context, and **Bring back** returns it. A card with something left out shows a small crossed-out eye with the count.
+- **Use in branch**, under an answer or on a text selection, pins that answer or excerpt to another card's context without changing the tree. The model receives it marked as coming from another branch, and the context view lists it with where it came from and a **Remove** button. A card with pins shows a pin with the count.
+- **Set a goal** in the context view gives the conversation one short text (what you are trying to decide or make, and the constraints). Every branch's messages and Combine receive it. It is empty until you set it.
+- **Clean branch from a summary** shows what it will send, asks the model for a summary of the path (what was asked, what was established, what is still open), lets you edit it, and starts a new branch whose context is that summary instead of the whole path. The new card shows that it starts from a summary and links back to the card it summarises.
+- A card whose context passes about 32,000 tokens shows a quiet note with a **Start clean** button for the same action. On the NoLiMa long-context benchmark (2025), most tested models scored under half their short-context score at 32K tokens.
+
+Left-out turns and pins belong to one card: its own branches start without them.
+
 ### Keeping the tree readable
 
 The `...` menu next to a card's title has **Collapse card** (show only its title on the map) and **Hide branches** (hide every card that comes from it).

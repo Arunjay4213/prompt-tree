@@ -23,6 +23,7 @@ import {
 import { plainPreview, plural, promptPreview } from "../text";
 import * as tree from "../tree";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
+import { CardContextMarks, LongPathNote } from "./context/ContextMarks";
 import { CheckMark, IconButton, LabelSm, LiveDot, Tip } from "./ui";
 import { DecisionMark, DecisionMenu } from "./Decision";
 
@@ -158,11 +159,13 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
                 excerpts={clips.filter((c) => c.kind === "excerpt" && c.turnId === turn.id).length}
               />
             ))}
+            <LongPathNote threadId={thread.id} />
           </div>
         )}
       </div>
       {height !== null && (
         <OverviewFace
+          threadId={threadId}
           pathNumber={pathNumber}
           title={title}
           clipCount={clips.length}
@@ -216,6 +219,7 @@ function CardHeader({
         </span>
       )}
       {folded && tree.threadInFlight(thread) && <LiveDot />}
+      <CardContextMarks threadId={thread.id} />
       {kind === "turns" && pick === "off" && <LabelSm className="num shrink-0">{thread.turns.length}</LabelSm>}
       {branch.pick !== "none" && (
         <Tip content={branch.pick === "pick" ? `Selects this card and the ${plural(branch.count, "card")} below it` : `Unselects this card and the ${plural(branch.count, "card")} below it`}>
@@ -444,6 +448,7 @@ function StreamingTail({ answer }: { answer: string }) {
 // Below the overview zoom the card shows its title in large type instead of its turns. The face
 // is drawn at screen size and scaled up by 1 / zoom, so the title reads like 13px on screen.
 const OverviewFace = memo(function OverviewFace({
+  threadId,
   pathNumber,
   title,
   clipCount,
@@ -453,6 +458,7 @@ const OverviewFace = memo(function OverviewFace({
   pick,
   decision,
 }: {
+  threadId: string;
   pathNumber: string;
   title: string;
   clipCount: number;
@@ -492,6 +498,7 @@ const OverviewFace = memo(function OverviewFace({
       {live && <LiveDot />}
       {decision === "chosen" && <Check size={12} strokeWidth={2} className="shrink-0 text-fg" aria-label="Chosen" />}
       {decision === "rejected" && <X size={12} strokeWidth={2} className="shrink-0 text-muted" aria-label="Rejected" />}
+      <CardContextMarks threadId={threadId} />
     </>
   );
   return (

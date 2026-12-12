@@ -17,6 +17,7 @@ import * as tree from "../../tree";
 import { MenuItem, MoreMenu } from "../Menu";
 import { Button, ConfirmDialog, LabelSm, Tip } from "../ui";
 import { DecisionSwitch, ReasonField } from "../Decision";
+import { ContextButton } from "../context/ContextMarks";
 import { GenerationPicker, type Generation } from "./Generations";
 
 // What the header shows, as plain values, so streamed answer text never re-renders it.
@@ -74,7 +75,7 @@ export const ThreadHeader = memo(function ThreadHeader({
   return (
     <header className="shrink-0 overflow-hidden border-b border-line-soft px-6 pt-3 pb-4 [scrollbar-gutter:stable]">
       <div className="mx-auto max-w-[760px]">
-        <div className="flex h-[30px] min-w-0 items-center">
+        <div className="flex h-[30px] min-w-0 items-center gap-3">
           {facts.isRoot ? (
             <span className="label-sm num text-fg" aria-current="page">
               {facts.number}
@@ -82,6 +83,7 @@ export const ThreadHeader = memo(function ThreadHeader({
           ) : (
             <GenerationPicker generations={generations} inView={inView} onChoose={onChoose} />
           )}
+          <ContextButton threadId={threadId} />
         </div>
         <TitleRow key={threadId} threadId={threadId} facts={facts} />
         {!facts.isRoot && <DecisionRow threadId={threadId} facts={facts} />}

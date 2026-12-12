@@ -4,6 +4,7 @@ import type { Thread } from "../../shared/api";
 import { selectOpenConversation, useStore } from "../store";
 import * as tree from "../tree";
 import { Composer } from "./Composer";
+import { SummaryStart } from "./context/ContextMarks";
 import { EarlierGenerations, GenerationHeader, useGenerations } from "./panel/Generations";
 import { SelectionBar, readAnswerSelection, type BarState } from "./panel/SelectionBar";
 import { ThreadHeader } from "./panel/ThreadHeader";
@@ -201,8 +202,9 @@ function ThreadView({ thread }: { thread: Thread }) {
               <EarlierGenerations threadId={thread.id} generations={generations} />
               <section data-generation={thread.id}>
                 {thread.parent !== null && ownGeneration && <GenerationHeader generation={ownGeneration} kind="current" />}
+                <SummaryStart threadId={thread.id} />
                 {thread.turns.length === 0 ? (
-                  <EmptyBranch root={thread.parent === null} />
+                  <EmptyBranch root={thread.parent === null} summary={thread.start?.kind === "summary"} />
                 ) : (
                   thread.turns.map((turn, index) => (
                     <TurnView key={turn.id} role="own" threadId={thread.id} turn={turn} index={index} isLast={index === thread.turns.length - 1} />
@@ -234,11 +236,11 @@ function ThreadView({ thread }: { thread: Thread }) {
 }
 
 // For a branch the generation header above already names it, so only the note is shown.
-function EmptyBranch({ root }: { root: boolean }) {
+function EmptyBranch({ root, summary }: { root: boolean; summary: boolean }) {
   if (!root) {
     return (
       <p className="max-w-[44ch] pt-1 pb-7 text-[13.5px] leading-[1.5] text-pretty text-muted">
-        Write the first prompt of this branch below. It sees the conversation above, and nothing from other branches.
+        Write the first prompt of this branch below. It sees {summary ? "the summary above" : "the conversation above"}, and nothing from other branches.
       </p>
     );
   }
