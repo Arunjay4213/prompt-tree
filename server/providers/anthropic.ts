@@ -4,7 +4,15 @@
 // reject several of those fields.
 
 import Anthropic, { APIConnectionError, APIError, AuthenticationError, RateLimitError } from "@anthropic-ai/sdk";
+import type { Usage } from "../../shared/api";
 import { nameList, type AnswerEnd, type OnText, type Provider, type ProviderRequest } from "./common";
+
+// The final message reports usage. Input is split into uncached, cache writes and cache reads; all
+// three are what was sent, so they are added up.
+function usageOf(usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): Usage {
+  const input = usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
+  return { inputTokens: input, outputTokens: usage.output_tokens, costUsd: null };
+}
 
 const MAX_TOKENS = 64000;
 
@@ -53,9 +61,9 @@ async function complete(modelName: string, request: ProviderRequest, onText: OnT
     switch (message.stop_reason) {
       case "end_turn":
       case "stop_sequence":
-        return { type: "done", outcome: "complete" };
+        return { type: "done", outcome: "complete", usage: usageOf(message.usage) };
       case "max_tokens":
-        return { type: "done", outcome: "cut_off" };
+        return { type: "done", outcome: "cut_off", usage: usageOf(message.usage) };
       case "refusal": {
         const explanation = message.stop_details?.explanation;
         return { type: "error", message: `The model declined to answer.${explanation ? ` ${explanation}` : ""}` };

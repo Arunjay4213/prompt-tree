@@ -63,11 +63,15 @@ function stateLabel(thread: Thread): string {
   return d.kind === "chosen" ? "chosen" : "rejected";
 }
 
-function turnsMarkdown(thread: Thread, number: string): string {
+// Every card is written, so a same-message card's repeated first question is left out (its place line
+// names the message it answers again).
+function turnsMarkdown(conv: Conversation, thread: Thread, number: string): string {
   return thread.turns
     .filter(tree.canBranchFrom)
     .map((turn) => {
       const index = thread.turns.indexOf(turn) + 1;
+      const asked = tree.repeatsParentQuestion(conv, thread, turn);
+      if (asked && tree.canBranchFrom(asked)) return `### ${number} message ${index}\n\n**Answer** (to the same question)\n\n${tree.shiftHeadings(turn.answer.trim(), 3)}`;
       return `### ${number} message ${index}\n\n**Question**\n\n${turn.prompt.trim()}\n\n**Answer**\n\n${tree.shiftHeadings(turn.answer.trim(), 3)}`;
     })
     .join("\n\n");
@@ -90,7 +94,7 @@ export function treeMarkdown(conv: Conversation): string {
       (x): x is string => x !== null,
     );
     if (lines.length > 0) parts.push(lines.join(" "));
-    const turns = turnsMarkdown(thread, place.number);
+    const turns = turnsMarkdown(conv, thread, place.number);
     parts.push(turns !== "" ? turns : "_No answers yet._");
     blocks.push(parts.join("\n\n"));
   }
@@ -127,7 +131,7 @@ export function jsonCanvas(conv: Conversation): string {
     const d = tree.decisionOf(thread);
     const head = `## ${number} ${tree.threadTitle(thread)}${state !== "" ? ` (${state})` : ""}`;
     const reason = d.kind !== "open" && d.reason !== "" ? `\n\n${d.kind === "chosen" ? "Chosen" : "Rejected"}: ${d.reason}` : "";
-    const text = `${head}${reason}\n\n${turnsMarkdown(thread, number) || "_No answers yet._"}`;
+    const text = `${head}${reason}\n\n${turnsMarkdown(conv, thread, number) || "_No answers yet._"}`;
     const height = nodeHeight(text);
     nodes.push({
       id: thread.id,
@@ -143,7 +147,7 @@ export function jsonCanvas(conv: Conversation): string {
     let next = top;
     for (const child of tree.childThreads(conv, thread.id)) {
       const at = thread.turns.findIndex((t) => t.id === child.parent!.turnId) + 1;
-      edges.push({ id: `${thread.id}-${child.id}`, fromNode: thread.id, fromSide: "right", toNode: child.id, toSide: "left", label: `after message ${at}` });
+      edges.push({ id: `${thread.id}-${child.id}`, fromNode: thread.id, fromSide: "right", toNode: child.id, toSide: "left", label: child.branchKind === "same-message" ? `message ${at} again` : `after message ${at}` });
       next = place(child, depth + 1, next) + NODE_GAP_Y;
       bottom = Math.max(bottom, next - NODE_GAP_Y);
     }
