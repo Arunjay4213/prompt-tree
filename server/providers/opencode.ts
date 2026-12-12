@@ -264,3 +264,25 @@ export async function loadOpencode(): Promise<Provider> {
     complete: (modelName, request, onText, signal) => complete(agent, modelName, request, onText, signal),
   };
 }
+
+// ---------- Send to a coding agent ----------
+//
+// Unlike a completion, this creates a normal opencode session that the person keeps: opencode's default
+// agent with the tools and permissions their opencode has, in their project folder, never deleted.
+// Checked against opencode 2.5.1 (GET /openapi.json):
+// - POST /api/session takes `location.directory`, the folder the session belongs to.
+// - POST /api/session/:id/prompt with `resume: false` "adds the message to the inbox without starting the
+//   agent; it is delivered the next time the session runs". That is "context only": no model call now.
+//   Without `resume` the agent starts at once.
+
+export const OPENCODE_URL = BASE_URL;
+
+export async function startAgentSession(directory: string, title: string, text: string, mode: "context" | "start"): Promise<{ id: string; title: string; directory: string }> {
+  const signal = AbortSignal.timeout(15000);
+  const created = (await (await call("/api/session", { method: "POST", signal, body: { title, location: { directory } } })).json()) as {
+    data: { id: string; title?: string; location?: { directory?: string } };
+  };
+  const session = created.data;
+  await call(`/api/session/${session.id}/prompt`, { method: "POST", signal, body: mode === "context" ? { text, resume: false } : { text } });
+  return { id: session.id, title: session.title ?? title, directory: session.location?.directory ?? directory };
+}

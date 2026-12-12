@@ -5,7 +5,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import type { LucideIcon } from "lucide-react";
+import { Check, type LucideIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useStore } from "../store";
 
@@ -286,5 +286,50 @@ export function Toast() {
     >
       {toast.text}
     </div>
+  );
+}
+
+// A 16px check box drawn like a clip toggle: a line square, or accent with a check when on.
+// Decoration only: the control that owns it (a card, a labelled button) carries the role and state.
+export function CheckMark({ checked }: { checked: boolean }) {
+  return (
+    <span aria-hidden className={`check-mark ${checked ? "check-mark-on" : ""}`}>
+      {checked && <Check size={12} strokeWidth={2} />}
+    </span>
+  );
+}
+
+// A labelled check box: the box and a sentence-case label, as one button with role "checkbox".
+export function CheckRow({
+  checked,
+  onChange,
+  disabledReason,
+  className = "",
+  children,
+  ...rest
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabledReason?: string | null;
+  className?: string;
+  children: ReactNode;
+  "data-testid"?: string;
+}) {
+  const disabled = disabledReason !== undefined && disabledReason !== null;
+  return (
+    <Tip content={disabled ? disabledReason : null}>
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={checked}
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? undefined : () => onChange(!checked)}
+        className={`check-row ${className}`}
+        {...rest}
+      >
+        <CheckMark checked={checked && !disabled} />
+        <span className="min-w-0 text-left">{children}</span>
+      </button>
+    </Tip>
   );
 }

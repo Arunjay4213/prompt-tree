@@ -314,3 +314,23 @@
   outline: none;
   --card-line-extra: max(0px, calc(1px / var(--zoom, 1) - 1px));
 }
+
+/* Select mode (send to a coding agent): a click on a card picks it. A picked card has an accent
+   line and an accent-soft header, like a clipped turn: it goes into what is sent. The row buttons
+   are hidden, so a click anywhere on the card means one thing. */
+.pt-card[data-pick="picked"] {
+  --card-line: var(--color-accent);
+}
+.pt-card[data-pick="picked"] .pt-card-header {
+  background: var(--color-accent-soft);
+  border-radius: calc(var(--radius-cell) - 1px) calc(var(--radius-cell) - 1px) 0 0;
+}
+.pt-card[data-pick="unpicked"]:hover .check-mark {
+  border-color: var(--color-fg);
+}
+.pt-card[data-pick] .pt-row-actions {
+  display: none;
+}
+.pt-card[data-pick] .pt-row-text {
+  padding-right: 0;
+}

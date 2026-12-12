@@ -8,14 +8,32 @@ import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { Clip, Thread, Turn } from "../../shared/api";
-import { branchFromTurn, openCardFromCanvas, selectOpenConversation, toggleAnswerClip, toggleBranchesView, toggleCardView, useStore } from "../store";
+import {
+  branchFromTurn,
+  openCardFromCanvas,
+  selectHandoff,
+  selectOpenConversation,
+  toggleAnswerClip,
+  toggleBranchesView,
+  toggleCardView,
+  togglePickedBranch,
+  togglePickedCard,
+  useStore,
+} from "../store";
 import { plainPreview, plural, promptPreview } from "../text";
 import * as tree from "../tree";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
-import { IconButton, LabelSm, LiveDot } from "./ui";
+import { CheckMark, IconButton, LabelSm, LiveDot, Tip } from "./ui";
 
 // How a card relates to the selected card. The path back to the root is what the model sees.
 export type PathState = "selected" | "path" | "normal";
+
+// Select mode (send to a coding agent): off, or on with this card picked or not.
+type Pick = "off" | "picked" | "unpicked";
+
+// In select mode, whether the card's branch button picks or unpicks: "none" when the card has no
+// visible branches, so there is no button.
+type BranchPick = "none" | "pick" | "unpick";
 
 // "empty": a new branch without turns yet. "turns": everything else.
 type CardKind = "empty" | "turns";
@@ -25,6 +43,7 @@ type CardKind = "empty" | "turns";
 const PORT_IN_ROW = 20;
 
 const NO_CLIPS: Clip[] = [];
+
 
 // The overview look of an open card: padding, label row, gap and a title of two 17px lines, in
 // screen pixels. An open card is never shorter than that at the smallest zoom (plus its border),
@@ -47,6 +66,23 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
     return conv ? tree.findThread(conv, threadId) : undefined;
   });
   const clips = useStore(useShallow((s) => selectOpenConversation(s)?.clips.filter((c) => c.threadId === threadId) ?? NO_CLIPS));
+  const pick = useStore((s): Pick => {
+    const h = selectHandoff(s);
+    if (h.kind === "idle") return "off";
+    return h.pick.threadIds.includes(threadId) ? "picked" : "unpicked";
+  });
+  // Only counted in select mode, so the card does not walk the tree on every change otherwise.
+  // The selector returns "<pick>:<cards below>" (a string, so it is equal while nothing changed).
+  const branchKey = useStore((s): string => {
+    const h = selectHandoff(s);
+    const conv = selectOpenConversation(s);
+    if (h.kind === "idle" || !conv || hiddenCount > 0) return "none:0";
+    const ids = tree.branchCards(conv, threadId);
+    if (ids.length <= 1) return "none:0";
+    return `${ids.every((id) => h.pick.threadIds.includes(id)) ? "unpick" : "pick"}:${ids.length - 1}`;
+  });
+  const [branchPick, below] = branchKey.split(":");
+  const branch = { pick: branchPick as BranchPick, count: Number(below) };
   const rootRef = useRef<HTMLElement>(null);
 
   // The card reports its height and port offsets only when they can have changed:
@@ -95,14 +131,17 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
       data-testid={`card-${threadId}`}
       data-path-state={pathState}
       data-kind={kind}
+      data-pick={pick === "off" ? undefined : pick}
+      role={pick === "off" ? undefined : "checkbox"}
+      aria-checked={pick === "off" ? undefined : pick === "picked"}
       aria-label={`${pathNumber} ${title}`}
       aria-current={pathState === "selected" || undefined}
       className={`pt-card ${pathState === "selected" ? "ticks" : ""}`}
       style={kind === "turns" && !folded ? { minHeight: MIN_OPEN_CARD_HEIGHT } : undefined}
-      onClick={() => openCardFromCanvas(threadId)}
+      onClick={() => (pick === "off" ? openCardFromCanvas(threadId) : togglePickedCard(threadId))}
     >
       <div className="pt-face">
-        <CardHeader thread={thread} kind={kind} pathNumber={pathNumber} hiddenCount={hiddenCount} clipCount={clips.length} />
+        <CardHeader thread={thread} kind={kind} pathNumber={pathNumber} hiddenCount={hiddenCount} clipCount={clips.length} pick={pick} branch={branch} />
         {!folded && (
           <div className="pt-body">
             {kind === "empty" && <p className="px-3 py-2.5 text-[13px] leading-[19px] text-muted">Write the first prompt in the panel.</p>}
@@ -128,6 +167,7 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
           turnCount={thread.turns.length}
           live={tree.threadInFlight(thread)}
           innerHeight={height - 2}
+          pick={pick}
         />
       )}
     </article>
@@ -140,16 +180,23 @@ function CardHeader({
   pathNumber,
   hiddenCount,
   clipCount,
+  pick,
+  branch,
 }: {
   thread: Thread;
   kind: CardKind;
   pathNumber: string;
   hiddenCount: number;
   clipCount: number;
+  pick: Pick;
+  branch: { pick: BranchPick; count: number };
 }) {
   const folded = thread.cardView === "folded";
   return (
-    <header className={`flex items-center gap-2 pr-1.5 pl-3 ${folded ? "h-[38px]" : "h-[39px] border-b border-line-soft"}`}>
+    <header
+      className={`pt-card-header flex items-center gap-2 pr-1.5 pl-3 ${folded ? "h-[38px] rounded-[5px]" : "h-[39px] border-b border-line-soft"}`}
+    >
+      {pick !== "off" && <CheckMark checked={pick === "picked"} />}
       <LabelSm className="num shrink-0">{pathNumber}</LabelSm>
       {kind === "empty" && thread.title.trim() === "" ? (
         <LabelSm className="min-w-0 flex-1 truncate text-muted">New branch</LabelSm>
@@ -165,7 +212,22 @@ function CardHeader({
         </span>
       )}
       {folded && tree.threadInFlight(thread) && <LiveDot />}
-      {kind === "turns" && <LabelSm className="num shrink-0">{thread.turns.length}</LabelSm>}
+      {kind === "turns" && pick === "off" && <LabelSm className="num shrink-0">{thread.turns.length}</LabelSm>}
+      {branch.pick !== "none" && (
+        <Tip content={branch.pick === "pick" ? `Selects this card and the ${plural(branch.count, "card")} below it` : `Unselects this card and the ${plural(branch.count, "card")} below it`}>
+          <button
+            type="button"
+            data-testid="card-pick-branch"
+            className="nopan btn btn-ghost btn-sm shrink-0 px-2"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePickedBranch(thread.id);
+            }}
+          >
+            {branch.pick === "pick" ? "Select branch" : "Unselect branch"}
+          </button>
+        </Tip>
+      )}
       {hiddenCount > 0 && (
         <button
           type="button"
@@ -222,7 +284,7 @@ const TurnRow = memo(function TurnRow({
       <LabelSm className={`num w-6 shrink-0 leading-[18px] ${clipped ? "text-accent" : ""}`}>{String(index + 1).padStart(2, "0")}</LabelSm>
       <div className="min-w-0 flex-1">
         {/* pr-14 keeps the two row buttons' place free on the prompt's lines, so no text is ever under them. */}
-        <p className="line-clamp-2 pr-14 text-[13px] leading-[18px] font-medium text-fg [overflow-wrap:anywhere]">{promptPreview(turn.prompt)}</p>
+        <p className="pt-row-text line-clamp-2 pr-14 text-[13px] leading-[18px] font-medium text-fg [overflow-wrap:anywhere]">{promptPreview(turn.prompt)}</p>
         <TurnAnswer turn={turn} excerpts={excerpts} only={only} />
       </div>
       <RowActions threadId={threadId} turnId={turn.id} clipped={clipped} clipReason={clipReason} branchReason={branchReason} />
@@ -377,6 +439,7 @@ const OverviewFace = memo(function OverviewFace({
   turnCount,
   live,
   innerHeight,
+  pick,
 }: {
   pathNumber: string;
   title: string;
@@ -384,6 +447,7 @@ const OverviewFace = memo(function OverviewFace({
   turnCount: number;
   live: boolean;
   innerHeight: number;
+  pick: Pick;
 }) {
   const zoom = useViewportStore((s) => zoomBucket(s.transform[2]));
   const available = innerHeight * zoom; // screen pixels
@@ -393,10 +457,10 @@ const OverviewFace = memo(function OverviewFace({
   const inlineLine = Math.min(17, Math.floor(available));
   // "3 TURNS", or only "3" when the row is too narrow for the path number and the word. A mono
   // character of the 11px label is about 7.1px wide; the row has two 8px gaps around its spacer,
-  // and the clip mark and the live dot take about 32 and 14px with their gaps.
+  // and the clip mark, the live dot and the select-mode check box take about 32, 14 and 24px with their gaps.
   const rowWidth = (tree.CARD_WIDTH - 2) * zoom - 24;
   const wordFits =
-    (pathNumber.length + plural(turnCount, "turn").length) * 7.1 + 16 + (clipCount > 0 ? 32 : 0) + (live ? 14 : 0) <= rowWidth;
+    (pathNumber.length + plural(turnCount, "turn").length) * 7.1 + 16 + (clipCount > 0 ? 32 : 0) + (live ? 14 : 0) + (pick !== "off" ? 24 : 0) <= rowWidth;
   const turnLabel = wordFits ? plural(turnCount, "turn") : String(turnCount);
   const box = {
     width: (tree.CARD_WIDTH - 2) * zoom,
@@ -420,6 +484,7 @@ const OverviewFace = memo(function OverviewFace({
       {look === "stacked" ? (
         <div className="flex flex-col gap-1 px-3 py-2" style={box}>
           <div className="flex h-[15px] items-center gap-2">
+            {pick !== "off" && <CheckMark checked={pick === "picked"} />}
             <span className="num shrink-0 text-[11px] leading-[15px] text-faint uppercase">{pathNumber}</span>
             <span className="flex-1" />
             {marks}
@@ -434,6 +499,7 @@ const OverviewFace = memo(function OverviewFace({
         </div>
       ) : (
         <div className="flex items-center gap-2 px-3" style={box}>
+          {pick !== "off" && <CheckMark checked={pick === "picked"} />}
           <span className="num shrink-0 text-[11px] text-faint uppercase" style={{ lineHeight: `${inlineLine}px` }}>
             {pathNumber}
           </span>

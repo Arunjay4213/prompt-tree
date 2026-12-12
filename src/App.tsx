@@ -2,6 +2,7 @@ import { RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 import { Canvas } from "./components/Canvas";
 import { ConflictBar } from "./components/ConflictBar";
+import { HandoffBar } from "./components/Handoff";
 import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
 import { StartBox } from "./components/StartBox";
@@ -50,6 +51,7 @@ export function App() {
         <main className="flex min-w-0 flex-1 flex-col">
           <TopBar />
           <ConflictBar />
+          <HandoffBar />
           <div className="relative min-h-0 flex-1">
             <CenterView />
             {layout === "compact" && <RightPanel />}

@@ -132,6 +132,25 @@ The result can be copied or downloaded as a `.md` file.
 
 ![The Output tab in reading mode with collected answers, the combine instruction, and the combined document below them](docs/output.png)
 
+### Send to a coding agent
+
+When the tree has worked something out, you can hand it to a coding agent as its starting context.
+Press the terminal button in the top bar (or Send to coding agent in the Output tab), then click the cards you want.
+Select branch on a card picks it and every card below it, and one switch adds the output (the combined document, or the collected clips).
+Send to coding agent opens a dialog with an optional instruction, a preview of the markdown document, and its size in characters and rough tokens.
+For every picked card the document holds the questions and answers on its path from the first question, each shared turn written once, in tree order.
+
+- **opencode**: with `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set, prompt-tree creates a new session in your `opencode serve` for the project folder you type, with your normal agent and tools, and keeps it.
+  Send as context only queues the document without calling a model; it reaches the agent with your first message in that session.
+  Send and start sends it as a prompt and the agent starts working.
+  The dialog then shows the session and the command that opens it: `opencode --server <url> --session <id> <folder>`.
+- **Claude Code**: prompt-tree writes `.prompt-tree/context-<date-time>.md` into the project folder and shows one command that starts Claude Code with the file as its first message: `cd <folder> && claude "$(cat .prompt-tree/context-<date-time>.md)"` (bash or zsh).
+  A tick box adds `.prompt-tree/` to the project's `.gitignore`; nothing else in the project is touched, and no file is ever overwritten.
+- **Any other agent**: Copy to clipboard, or Save as file.
+
+The document goes only to your own disk and your own opencode server.
+Demo mode supports selecting, the preview, copy and save, and writing the Claude Code file; the opencode target shows how to set it up.
+
 ### Models
 
 The model picker sits next to the composer buttons.

@@ -320,6 +320,16 @@ The header is always visible.
 4. **Combine**: label `COMBINE`, a textarea box like the composer with the placeholder "Optional: how should these be combined?", and a primary button "Combine into one document". While it runs the button becomes a secondary Stop.
 5. **Combined document**: a box with corner ticks, padding 20px, the markdown rendered as reading body. Above the box a label row: `COMBINED DOCUMENT` and the status (`WRITING` with the accent dot, `STOPPED`, `FAILED` in fail color), and on the right ghost buttons Copy and Download.
 
+### Send to a coding agent
+
+- **Entry**: a ghost icon button (`SquareTerminal`) in the top bar before Fold all, wide layout only (the compact top bar has no room); it is drawn active while select mode is on. The Output tab has a small secondary button `Send to coding agent` next to Copy clips, also when nothing is collected.
+- **Select bar**: a full-width strip under the top bar, laid out like the conflict bar (one row when the column is at least 760px wide, otherwise the buttons on a row below), background bg, bottom hairline in accent, a 6px accent dot, `N cards selected` in UI text, the output switch, and on the right Clear (ghost), Cancel (secondary) and `Send to coding agent` (primary, disabled with the reason while nothing is picked).
+- **Cards in select mode**: a 16px check box before the path number (also in the overview look). A picked card has an accent line and an accent-soft header, like a clipped turn, because it goes into what is sent. The turn count is hidden and, on a card with visible branches, a ghost `Select branch` button takes its place.
+- **Check box**: 16px, radius 4, 1px line border; on: accent fill with a 12px check in fg. A labelled check box is one button: the box and a 13px sentence-case label, 30px tall, surface on hover.
+- **Dialog**: the confirm dialog's box, 640px wide, aligned near the top so switching agents never moves it. Instruction box (like the Combine box), `PREVIEW` label with the size as a mono label (`3,834 CHARACTERS · ABOUT 959 TOKENS`), the document in mono 12px on surface, at most 200px with its own scroll, the output switch, then `AGENT` and a three-way switch (opencode, Claude Code, Other agent) styled like the compact Tree / Thread switch, with the target's folder field and buttons under it. `Back to selection` closes it.
+- **Sent**: a pass dot with a mono label (`SENT AS CONTEXT`, `AGENT STARTED`, `FILE WRITTEN`), a title, a line that says what happened, label and value rows on hairlines, and the command in a dark code box with a Copy button. **Failed**: a box with a fail border, `FAILED` and the reason.
+- **Not configured**: on the opencode tab, a surface box with `NOT CONFIGURED` and one line on how to set it up.
+
 ## 8. Empty states
 
 - **No conversation open, or a new empty conversation**: the canvas shows, centered, a box 640px wide with corner ticks: a label `NEW CONVERSATION`, the display heading "What do you want to explore?", a borderless textarea (15px, 3 rows, grows), and a bottom row with the hint `ENTER TO START` on the left and the primary button "Start" on the right.

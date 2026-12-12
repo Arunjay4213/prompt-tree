@@ -1,7 +1,8 @@
-import { Copy, Download, Paperclip, Square, TextSelect } from "lucide-react";
+import { Copy, Download, Paperclip, Square, SquareTerminal, TextSelect } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { Conversation, FinalOutput } from "../../shared/api";
-import { combine, copyWithToast, selectOpenConversation, setOutputInstruction, stopCombine, useStore } from "../store";
+import { combine, copyWithToast, selectOpenConversation, setCompactView, setOutputInstruction, startSelecting, stopCombine, useStore } from "../store";
+import { useLayout } from "./layout";
 import { downloadText, modelName, plural } from "../text";
 import * as tree from "../tree";
 import { Markdown, useStreamText } from "./Markdown";
@@ -24,21 +25,50 @@ export function OutputPanel() {
           {clips > 0 && <LabelSm className="num">{plural(clips, "clip")}</LabelSm>}
         </div>
         {clips === 0 ? (
-          <EmptyOutput />
+          <>
+            <EmptyOutput />
+            {!tree.isBlank(conv) && (
+              <div className="mt-4">
+                <SendToAgentButton />
+              </div>
+            )}
+          </>
         ) : (
           <>
             <div className="mt-4">
               <ClipList conv={conv} />
             </div>
-            <Button size="sm" icon={Copy} className="mt-4" data-testid="copy-clips" onClick={() => copyWithToast(tree.clipsAsMarkdown(conv))}>
-              Copy clips
-            </Button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button size="sm" icon={Copy} data-testid="copy-clips" onClick={() => copyWithToast(tree.clipsAsMarkdown(conv))}>
+                Copy clips
+              </Button>
+              <SendToAgentButton />
+            </div>
             <Combine output={conv.output} />
           </>
         )}
         {conv.output.status !== "empty" && <CombinedDocument conv={conv} />}
       </div>
     </div>
+  );
+}
+
+// Starts select mode with the output included, so the cards picked on the canvas go along with it.
+function SendToAgentButton() {
+  const layout = useLayout();
+  return (
+    <Button
+      size="sm"
+      icon={SquareTerminal}
+      data-testid="output-handoff"
+      tip="Pick cards on the canvas and send them with the output"
+      onClick={() => {
+        startSelecting(true);
+        if (layout === "compact") setCompactView("tree");
+      }}
+    >
+      Send to coding agent
+    </Button>
   );
 }
 

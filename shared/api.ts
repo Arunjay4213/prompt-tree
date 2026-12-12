@@ -96,6 +96,8 @@ export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 // PUT    /api/conversations/:id      body: Conversation, header X-Base-Version -> 204  (create or replace)
 // DELETE /api/conversations/:id      -> 204
 // POST   /api/complete               body: CompleteRequest -> text/event-stream of StreamEvent
+// POST   /api/handoff/opencode       body: OpencodeHandoffRequest -> OpencodeHandoffResult
+// POST   /api/handoff/file           body: FileHandoffRequest -> FileHandoffResult
 //
 // Errors on the JSON routes: non-2xx status with body { error: string }.
 //
@@ -129,7 +131,14 @@ export type ModelInfo = { id: string; name: string; provider: string; providerNa
 // defaultModel is an id from `models`, or null when `models` is empty.
 // demo is present only in demo mode when the sample conversation loaded: suggestedPrompt is the
 // sample's first question, offered on the start screen; sending it replays the recorded answer.
-export type Health = { mode: ServerMode; models: ModelInfo[]; defaultModel: string | null; demo?: { suggestedPrompt: string } };
+// handoff: which targets "Send to coding agent" can use (see the handoff section at the end).
+export type Health = {
+  mode: ServerMode;
+  models: ModelInfo[];
+  defaultModel: string | null;
+  demo?: { suggestedPrompt: string };
+  handoff: { opencode: OpencodeTarget };
+};
 
 export type SaveConflict = { error: string; currentUpdatedAt: number | null };
 
@@ -148,3 +157,36 @@ export type StreamEvent =
   | { type: "text"; text: string } // append to the answer
   | { type: "done"; outcome: "complete" | "cut_off" } // cut_off: the model hit its output length limit
   | { type: "error"; message: string }; // readable reason, safe to show to the user
+
+// ---------- Send to a coding agent (handoff) ----------
+//
+// POST /api/handoff/opencode  body: OpencodeHandoffRequest -> OpencodeHandoffResult
+// POST /api/handoff/file      body: FileHandoffRequest     -> FileHandoffResult
+//
+// The web app builds the document (src/tree.ts, handoffDocument) from the cards the person picked,
+// so what is previewed is exactly what is sent. The server only checks the folder and writes the
+// file or creates the opencode session. Errors: non-2xx with { error: string }, safe to show.
+//
+// `directory` is the project folder the person typed: an absolute path (a leading `~/` means the
+// home folder) to a folder that exists. The server never creates it.
+
+// Whether the opencode target can be used.
+// ready:          OPENCODE_URL is set (the person's own `opencode serve`); `url` is shown in the open command,
+//                 `password` says whether OPENCODE_PASSWORD is set (the terminal then needs it too).
+// not_configured: no OPENCODE_URL, or demo mode (which never connects to anything); `reason` says how to set it up.
+export type OpencodeTarget = { kind: "ready"; url: string; password: boolean } | { kind: "not_configured"; reason: string };
+
+// context: the document is queued in the new session without starting the agent (no model call).
+//          opencode delivers it with the person's first message in that session.
+// start:   the document is sent as a normal prompt and the agent starts working at once.
+export type OpencodeHandoffMode = "context" | "start";
+
+export type OpencodeHandoffRequest = { directory: string; text: string; mode: OpencodeHandoffMode; title: string };
+export type OpencodeHandoffResult = { sessionId: string; title: string; directory: string; mode: OpencodeHandoffMode; command: string };
+
+export type FileHandoffRequest = { directory: string; text: string; addToGitignore: boolean };
+// gitignore: whether the project's .gitignore ignores `.prompt-tree/` after this request.
+// added:   it did not, and the person asked to add it, so the line was appended.
+// present: it already did.
+// missing: it does not (the person did not ask to add it).
+export type FileHandoffResult = { path: string; relativePath: string; directory: string; command: string; gitignore: "added" | "present" | "missing" };
