@@ -280,8 +280,8 @@ The header is always visible.
    - If branches leave from this turn: a list of links under the action row, one per branch: a small corner arrow, the path number as a mono number, and the branch title. Click selects that branch.
    - 28px of space and a `line-soft` hairline between turns.
    - Failed turn: a box with a 1px fail border: label `FAILED`, the message, and two small buttons: Retry (secondary) and Remove (ghost).
-5. **Selection bar**: when the user selects text inside an answer, a small bar appears just above the selection: background fg, radius 6, two text buttons in bg color separated by a hairline: `ADD TO OUTPUT` and `BRANCH WITH SELECTION`.
-   Inside an earlier message it has only `ADD TO OUTPUT`.
+5. **Selection bar**: when the user selects text inside an answer, a small bar appears just above the selection: background fg, radius 6, text buttons in bg color separated by hairlines: `Add to output`, `Branch with selection` and `Use in branch`.
+   Inside an earlier message it has `Add to output` and `Use in branch`. At 390px wide all three fit.
    It disappears when the selection collapses.
    It must not steal the selection when clicked (use mousedown preventDefault).
 6. **Auto-scroll**: while an answer streams, the body stays pinned to the bottom only if the user was already at the bottom. If they scrolled up, do not move the view; show a small ghost button `JUMP TO LATEST` above the composer.
@@ -329,6 +329,20 @@ The header is always visible.
 - **Dialog**: the confirm dialog's box, 640px wide, aligned near the top so switching agents never moves it. Instruction box (like the Combine box), `PREVIEW` label with the size as a mono label (`3,834 CHARACTERS · ABOUT 959 TOKENS`), the document in mono 12px on surface, at most 200px with its own scroll, the output switch, then `AGENT` and a three-way switch (opencode, Claude Code, Other agent) styled like the compact Tree / Thread switch, with the target's folder field and buttons under it. `Back to selection` closes it.
 - **Sent**: a pass dot with a mono label (`SENT AS CONTEXT`, `AGENT STARTED`, `FILE WRITTEN`), a title, a line that says what happened, label and value rows on hairlines, and the command in a dark code box with a Copy button. **Failed**: a box with a fail border, `FAILED` and the reason.
 - **Not configured**: on the opencode tab, a surface box with `NOT CONFIGURED` and one line on how to set it up.
+
+### Context view
+
+- **Entry**: a ghost text button at the right end of the thread header's first row: a `Layers` icon, `Context`, and the rough token count of the next message as a mono small label (`~1.2K`, with `· LONG` past the long-path threshold). Its tooltip gives the exact estimate.
+- **Dialog**: the confirm dialog's box, 640px wide, aligned near the top like the send dialog. Title "What the next message sends", the card's path number and title in the description. Sections, each under a mono label with `TOKENS` at the right: `GOAL OF THIS CONVERSATION`, `STARTS FROM A SUMMARY` (when it does), `PINNED FROM OTHER BRANCHES` (when there are pins), and `PATH FROM THE FIRST QUESTION`.
+- **Path rows**: grouped by card under a row with the path number and title (`This card` on the open one). Each row: the turn index as a mono number, the prompt on one line and the answer preview on one line in muted, the token count right-aligned as a mono small label, and a fixed-width ghost button `Leave out` or `Bring back` so nothing moves when it toggles. A left-out row has its prompt struck through in muted and the label `LEFT OUT`; a turn without an answer says `NO ANSWER, NOT SENT` and has no button.
+- **Pin rows**: "From branch 2 (Title), message 1" in 13px weight 500 (up to two lines), an `ANSWER` or `EXCERPT` tag, the token count, and a ghost `Remove`; the text in muted under it, two lines.
+- **Goal**: empty, one muted sentence and a small secondary `Set a goal`; set, the text in 14px with ghost `Edit` and `Remove`; editing, a box like the Combine box with `Cancel` and a primary `Save goal`.
+- **Footer**: "Total about N tokens, plus your new message" in 14px weight 500, the count of messages sent in muted, a one-line note that counts are estimates, then a secondary `Clean branch from a summary` on the left and a primary `Done` on the right.
+- **Clean branch from a summary** replaces the dialog's content: `WHAT IS SENT` with the size (`3 MESSAGES · ABOUT 621 TOKENS · TO DEMO-A`) and the request in mono 12px on surface (at most 200px, own scroll), `Back to context` and a primary `Write summary`. While writing: the accent pulse dot with `WRITING`, the text growing in a bordered box, and Stop. Then the summary in an editable box (200 to 360px) with its size against the path's, `Write it again` and a primary `Start branch from summary`. A failure shows the fail box with Try again.
+- **Use in branch** dialog (560px): the source (path number, card title and message, a tag, three lines of text) in a line-soft box, then `PIN TO` and one 38px row per card in tree order (path number, title); a card that cannot take it is muted with the reason at the right.
+- **On the card**: in the header, before the turn count, quiet muted marks: a `ScrollText` icon when the card starts from a summary, `EyeOff` with the count of left-out turns, `Pin` with the count of pins (13px icons, each with a tooltip); the overview look shows the same marks. A card whose context passed the long-path threshold has a last row under a line-soft hairline: "Long path, about 34k tokens. Answers get worse past 32k." in muted 12.5px and a `Start clean` text button.
+- **Thread tab of a summary card**: at the top of its own section, a surface box with the label `STARTS FROM A SUMMARY`, an `Open the summarised card` text button with its path number, the summary as compact markdown, and one muted line saying it is sent in place of the conversation above.
+- **Use in branch** under an answer: an action button with the `Pin` icon after Copy when the panel is at least 560px wide; narrower, it is the first item of the `...` menu (which earlier messages then also get).
 
 ## 8. Empty states
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { addExcerptClip, branchFromTurn, selectOpenConversation, showToast, useStore } from "../../store";
+import { addExcerptClip, branchFromTurn, openPinPicker, selectOpenConversation, showToast, useStore } from "../../store";
 import * as tree from "../../tree";
 import { selectionMarkdown } from "./excerptMarkdown";
 import { Tip } from "../ui";
@@ -111,7 +111,7 @@ export function SelectionBar({ state, onDone }: { state: BarState; onDone: () =>
     >
       <button
         type="button"
-        className={`${state.role === "own" ? "rounded-l-cell" : "rounded-cell"} px-3 text-[13px] font-medium whitespace-nowrap text-bg transition-colors hover:text-accent`}
+        className="rounded-l-cell px-2.5 text-[13px] font-medium whitespace-nowrap text-bg transition-colors hover:text-accent"
         onClick={() => {
           const added = addExcerptClip(state.threadId, state.turnId, state.text);
           showToast(added === "added" ? "Added to output" : "Already in output");
@@ -127,7 +127,7 @@ export function SelectionBar({ state, onDone }: { state: BarState; onDone: () =>
             <button
               type="button"
               aria-disabled={branchReason !== null || undefined}
-              className="rounded-r-cell px-3 text-[13px] font-medium whitespace-nowrap text-bg transition-colors hover:text-accent aria-disabled:cursor-not-allowed aria-disabled:text-faint aria-disabled:hover:text-faint"
+              className="px-2.5 text-[13px] font-medium whitespace-nowrap text-bg transition-colors hover:text-accent aria-disabled:cursor-not-allowed aria-disabled:text-faint aria-disabled:hover:text-faint"
               onClick={() => {
                 if (branchReason !== null) return;
                 const quote = state.text
@@ -143,6 +143,18 @@ export function SelectionBar({ state, onDone }: { state: BarState; onDone: () =>
           </Tip>
         </>
       )}
+      <span aria-hidden className="my-2 w-px bg-muted" />
+      <button
+        type="button"
+        data-testid="selection-pin"
+        className="rounded-r-cell px-2.5 text-[13px] font-medium whitespace-nowrap text-bg transition-colors hover:text-accent"
+        onClick={() => {
+          openPinPicker({ kind: "excerpt", threadId: state.threadId, turnId: state.turnId, text: state.text });
+          finish();
+        }}
+      >
+        Use in branch
+      </button>
     </div>
   );
 }

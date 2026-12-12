@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Copy, CornerDownRight, GitBranch, Paperclip, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, CornerDownRight, GitBranch, Paperclip, Pin, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Turn } from "../../../shared/api";
@@ -9,6 +9,7 @@ import {
   copyWithToast,
   dismissTip,
   goToThread,
+  openPinPicker,
   removeTurn,
   retryTurn,
   selectOpenConversation,
@@ -107,6 +108,10 @@ export const TurnView = memo(function TurnView({
   const copy = () => copyWithToast(turn.answer);
   const clip = () => toggleAnswerClip(threadId, turn.id);
   const branch = () => branchFromTurn(threadId, turn.id);
+  // "Use in branch" sits in the action row when the panel is wide, in the "..." menu when it is not.
+  const wideActions = useStore((s) => s.panelWidth >= 560);
+  const pin = () => openPinPicker({ kind: "answer", threadId, turnId: turn.id });
+  const pinReason = hasAnswer ? null : "There is no answer to use";
 
   return (
     <section data-testid={`turn-panel-${turn.id}`} data-last={isLast} data-role={role} className="turn border-b border-line-soft py-7 last:border-b-0">
@@ -201,15 +206,29 @@ export const TurnView = memo(function TurnView({
           <ActionButton icon={Copy} testId="turn-copy" tip="Copies this answer as markdown." disabledReason={hasAnswer ? null : "There is no answer to copy"} onClick={copy}>
             Copy
           </ActionButton>
-          {role === "own" && (
+          {wideActions && (
+            <ActionButton icon={Pin} testId="turn-pin" tip="Pins this answer into another branch's context. The tree does not change." disabledReason={pinReason} onClick={pin}>
+              Use in branch
+            </ActionButton>
+          )}
+          {(role === "own" || !wideActions) && (
             <MoreMenu label="More actions" testId="turn-more">
-              <MenuItem
+              {!wideActions && (
+                <MenuItem
+                  label="Use in branch"
+                  description="Pins this answer into another branch's context. The tree does not change."
+                  disabledReason={pinReason}
+                  testId="turn-pin-menu"
+                  onSelect={pin}
+                />
+              )}
+              {role === "own" && <MenuItem
                 label="Move to a new branch"
                 description="Moves this message and the ones after it into their own card."
                 disabledReason={facts.split}
                 testId="turn-split"
                 onSelect={() => splitOff(threadId, turn.id)}
-              />
+              />}
             </MoreMenu>
           )}
         </div>
