@@ -208,7 +208,8 @@ function outline(conv: Conversation, withQuestions: boolean): string {
     if (thread.parent) {
       const parent = tree.findThread(conv, thread.parent.threadId);
       const at = parent ? parent.turns.findIndex((t) => t.id === thread.parent!.turnId) + 1 : 0;
-      from = ` · from ${parent ? (numbers[parent.id] ?? "?") : "?"} message ${at}`;
+      const parentNumber = parent ? (numbers[parent.id] ?? "?") : "?";
+      from = thread.branchKind === "same-message" ? ` · answers ${parentNumber} message ${at} again, with another model` : ` · from ${parentNumber} message ${at}`;
     }
     const agent = thread.askedBy ? ` · asked by ${thread.askedBy.client ?? "a coding agent"}` : "";
     lines.push(`${"  ".repeat(depth)}${cardName(numbers, thread)} · ${plural(thread.turns.length, "turn")}${from}${decisionNote(thread)}${agent} · id ${id}${link(conv, thread)}`);

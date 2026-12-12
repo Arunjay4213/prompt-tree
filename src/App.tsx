@@ -1,6 +1,7 @@
 import { RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 import { Canvas } from "./components/Canvas";
+import { CompareDialog } from "./components/Compare";
 import { ConflictBar } from "./components/ConflictBar";
 import { ContextDialog } from "./components/context/ContextDialog";
 import { PinDialog } from "./components/context/PinDialog";
@@ -66,6 +67,7 @@ export function App() {
         </main>
         {layout === "wide" && <RightPanel />}
       </div>
+      <CompareDialog />
       <ContextDialog />
       <PinDialog />
       <SendBackDialog />

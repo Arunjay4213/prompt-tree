@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { AskedBy, BranchDecision, ChatMessage, Checklist, ChecklistPoint, Clip, ContextPin, Conversation, DecisionRecordUse, FinalOutput, SourceRef, Thread, TitleSource, Turn } from "../shared/api";
+import type { AskedBy, BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -236,17 +236,23 @@ export function createSiblingBranch(conv: Conversation, threadId: string, now: n
   return parent ? createBranch(conv, parent.threadId, parent.turnId, now) : undefined;
 }
 
-// "Ask each": one branch per option after the given turn, each titled with its option (a user
-// title) and holding its first turn, answered by `model`. Returns the new thread and turn ids in order.
+// The one way of fanning out ("Ask each", and a message sent to several models): one branch per
+// item from the given turn, each titled with its item's title (a user title) and holding its first
+// turn, answered by the item's model. `branchKind` "after" continues after the turn; "same-message"
+// answers the turn's message again (a first question sent to several models).
+// Returns the new thread and turn ids in order.
 export function createOptionBranches(
   conv: Conversation,
   threadId: string,
   turnId: string,
-  options: { title: string; prompt: string }[],
-  model: string | null,
+  options: { title: string; prompt: string; model: string | null }[],
+  branchKind: BranchKind,
   now: number,
 ): { conv: Conversation; threadIds: string[]; turnIds: string[] } {
-  const threads = options.map((o, i) => createThread({ threadId, turnId }, o.title, "user", [createTurn(o.prompt, model, now + i)], now + i));
+  const threads = options.map((o, i) => {
+    const thread = createThread({ threadId, turnId }, o.title, "user", [createTurn(o.prompt, o.model, now + i)], now + i);
+    return branchKind === "after" ? thread : { ...thread, branchKind };
+  });
   return { conv: { ...conv, threads: [...conv.threads, ...threads] }, threadIds: threads.map((t) => t.id), turnIds: threads.map((t) => t.turns[0]!.id) };
 }
 
@@ -353,8 +359,10 @@ export function inheritedTurns(conv: Conversation, threadId: string): { thread: 
   for (let i = 0; i < path.length - 1; i++) {
     const ancestor = path[i]!;
     const child = path[i + 1]!;
-    const cut = ancestor.turns.findIndex((t) => t.id === child.parent?.turnId);
-    for (const turn of ancestor.turns.slice(0, cut + 1)) result.push({ thread: ancestor, turn });
+    // A same-message branch answers its parent turn again, so that turn is not part of its context.
+    const at = ancestor.turns.findIndex((t) => t.id === child.parent?.turnId);
+    const cut = at < 0 ? 0 : at + (child.branchKind === "same-message" ? 0 : 1);
+    for (const turn of ancestor.turns.slice(0, cut)) result.push({ thread: ancestor, turn });
   }
   return result;
 }
@@ -866,6 +874,7 @@ export function mergeAllowed(conv: Conversation, threadId: string): Allowed {
     return { ok: false, reason: "Only a branch from the last message of its parent can merge into it" };
   }
   if (thread.turns.length === 0) return { ok: false, reason: "This card has no messages yet" };
+  if (thread.branchKind === "same-message") return { ok: false, reason: "This card answers the same message as its parent with another model" };
   if (threadInFlight(parent)) return { ok: false, reason: "The parent card has an answer in progress" };
   if (thread.start?.kind === "summary") return { ok: false, reason: "This card starts from a summary, so its messages saw a different context" };
   if ((thread.excluded ?? []).length > 0 || (thread.pins ?? []).length > 0) {
@@ -1051,7 +1060,18 @@ export function placeLine(conv: Conversation, thread: Thread, numbers: Record<st
   const parent = findThread(conv, thread.parent.threadId);
   const at = parent ? parent.turns.findIndex((t) => t.id === thread.parent!.turnId) + 1 : 0;
   const parentName = parent ? (parent.parent === null ? "ROOT" : `branch ${numbers[parent.id] ?? "?"}`) : "an earlier card";
+  if (thread.branchKind === "same-message") {
+    return { number, from: `Answers message ${at} of ${parentName} again, with another model; it did not see that answer.` };
+  }
   return { number, from: `Branches from ${parentName}, after message ${at}.` };
+}
+
+// A same-message branch's first turn asks the turn it leaves from again (another model). Where both
+// turns are written, the question is written once: the copy shows only its answer.
+export function repeatsParentQuestion(conv: Conversation, thread: Thread, turn: Turn): Turn | null {
+  if (thread.branchKind !== "same-message" || !thread.parent || thread.turns[0]?.id !== turn.id) return null;
+  const parent = findTurn(conv, thread.parent.turnId)?.turn;
+  return parent && parent.prompt.trim() === turn.prompt.trim() ? parent : null;
 }
 
 // The document handed to a coding agent, short and in the order an agent reads best:
@@ -1097,6 +1117,11 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
       );
     }
     for (const { turn, index } of written) {
+      const asked = repeatsParentQuestion(conv, thread, turn);
+      if (asked && included.has(asked.id) && canBranchFrom(asked)) {
+        parts.push(`**Answer ${index + 1}** (to the same question, written above)\n\n${shiftHeadings(turn.answer.trim(), 3)}`);
+        continue;
+      }
       parts.push(`**Question ${index + 1}**\n\n${turn.prompt.trim()}\n\n**Answer ${index + 1}**\n\n${shiftHeadings(turn.answer.trim(), 3)}`);
     }
     cards.push(parts.join("\n\n"));
@@ -1105,7 +1130,12 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
 
   // The first question is quoted in the header unless the excerpts already hold it (ROOT's first turn).
   const firstTurn = rootThread(conv).turns[0];
-  const first = firstTurn && !included.has(firstTurn.id) ? firstTurn.prompt.trim() : "";
+  // A same-message card that asks the first question again also holds it.
+  const restated = [...included].some((id) => {
+    const at = findTurn(conv, id);
+    return at !== undefined && canBranchFrom(at.turn) && repeatsParentQuestion(conv, at.thread, at.turn)?.id === firstTurn?.id;
+  });
+  const first = firstTurn && !included.has(firstTurn.id) && !restated ? firstTurn.prompt.trim() : "";
   const blocks: string[] = [
     `# Context from prompt-tree: ${conversationTitle(conv)}\n\n` +
       "This was worked out in prompt-tree, a chat that grows as a tree of branches; each branch saw only its own path back to ROOT. " +
@@ -1137,6 +1167,88 @@ export function roughTokens(text: string): number {
 export function branchCards(conv: Conversation, threadId: string): string[] {
   const ids = subtreeIds(conv, threadId);
   return treeOrder(conv).filter((t) => ids.has(t.id)).map((t) => t.id);
+}
+
+// ---------- many models and comparing ----------
+
+// One answer in a set of siblings: the card and its turn that answers (a branch's first turn, or for
+// the "answers" set also the parent turn itself).
+export type SiblingAnswer = { thread: Thread; turn: Turn };
+
+// The siblings of a turn that can be compared, in drawn order, each with an answer that has text.
+// answers:  the turn itself, then its same-message branches.
+// branches: the branches that continue after it.
+// Compare and the comparison table need at least two.
+export function comparableSiblings(conv: Conversation, turnId: string, set: SiblingSet): SiblingAnswer[] {
+  const children = childrenOfTurn(conv, turnId).filter((t) => (t.branchKind === "same-message") === (set === "answers"));
+  const own = set === "answers" ? findTurn(conv, turnId) : undefined;
+  const all = [...(own ? [{ thread: own.thread, turn: own.turn }] : []), ...children.flatMap((t) => (t.turns[0] ? [{ thread: t, turn: t.turns[0] }] : []))];
+  return all.filter((x) => canBranchFrom(x.turn));
+}
+
+// The set a branch and its siblings are compared in, when there are at least two.
+export function compareSetOf(conv: Conversation, threadId: string): { turnId: string; set: SiblingSet } | null {
+  const thread = findThread(conv, threadId);
+  if (!thread?.parent) return null;
+  const set: SiblingSet = thread.branchKind === "same-message" ? "answers" : "branches";
+  return comparableSiblings(conv, thread.parent.turnId, set).length >= 2 ? { turnId: thread.parent.turnId, set } : null;
+}
+
+// waiting | streaming -> the same status, with the tokens the provider reported for the answer.
+export function recordUsage(conv: Conversation, turnId: string, usage: Usage | undefined): Conversation {
+  return usage ? updateTurn(conv, turnId, (t) => ({ ...t, usage })) : conv;
+}
+
+// What a card's answers used, added up over the answers that have a usage report.
+// counted: answers with a report; answers: answers that finished. costUsd only when every counted
+// answer reported a cost.
+export type CardUsage = { inputTokens: number; outputTokens: number; costUsd: number | null; counted: number; answers: number };
+
+export function cardUsage(thread: Thread): CardUsage {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cost: number | null = 0;
+  let counted = 0;
+  let answers = 0;
+  for (const turn of thread.turns) {
+    if (isInFlight(turn) || turn.status === "failed") continue;
+    answers++;
+    if (!turn.usage) continue;
+    counted++;
+    inputTokens += turn.usage.inputTokens;
+    outputTokens += turn.usage.outputTokens;
+    cost = cost === null || turn.usage.costUsd === null ? null : cost + turn.usage.costUsd;
+  }
+  return { inputTokens, outputTokens, costUsd: counted > 0 ? cost : null, counted, answers };
+}
+
+// The comparison table of the branches that leave from a turn, if one was made. Rows whose branch
+// was deleted since are left out.
+export function comparisonTable(conv: Conversation, turnId: string, set: SiblingSet): ComparisonTable | undefined {
+  const table = (conv.tables ?? []).find((t) => t.turnId === turnId && (t.set ?? "branches") === set);
+  if (!table) return undefined;
+  return { ...table, rows: table.rows.filter((r) => findThread(conv, r.threadId) !== undefined) };
+}
+
+// A new table for a turn and set replaces the old one.
+export function setComparisonTable(conv: Conversation, table: ComparisonTable): Conversation {
+  const same = (t: ComparisonTable) => t.turnId === table.turnId && (t.set ?? "branches") === (table.set ?? "branches");
+  return { ...conv, tables: [...(conv.tables ?? []).filter((t) => !same(t)), table] };
+}
+
+// The table as markdown, for the output: each row starts with its branch's path number and title,
+// so every cell can be traced to the card it came from.
+export function tableMarkdown(conv: Conversation, table: ComparisonTable): string {
+  const numbers = pathNumbers(conv);
+  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  const head = `| Option | ${table.criteria.map(cell).join(" | ")} |`;
+  const rule = `|${" --- |".repeat(table.criteria.length + 1)}`;
+  const rows = table.rows.map((r) => {
+    const thread = findThread(conv, r.threadId);
+    const name = thread ? `${numbers[thread.id] ?? "?"} ${threadTitle(thread)}` : "?";
+    return `| ${cell(name)} | ${table.criteria.map((_, i) => cell(r.cells[i] ?? "")).join(" | ")} |`;
+  });
+  return [head, rule, ...rows].join("\n");
 }
 
 // ---------- side questions asked by a coding agent (MCP) ----------

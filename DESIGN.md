@@ -359,6 +359,31 @@ The header is always visible.
 - **Sidebar**: a row with an exploration waiting shows `AGENT WAITING` with an accent dot, or `YOUR DECISION` with a muted dot, before the time.
 - **Cards** written by an agent for an exploration carry the robot mark with the tooltip "Written by <agent> for your decision".
 
+### Several models and comparing
+
+- **Model picker with ticks** (composer only): a muted line at the top of the menu says "Tick several to send the next message to each of them, one card per model."
+  Each row has a 16px check box before the model name; a ticked box is fg with a bg check (black means selected; the accent box is kept for what goes into the output or to an agent).
+  A click on the box, or Space, ticks or unticks and keeps the menu open; a click on the name picks only that model and closes it, as before.
+  With several ticked the button reads `2 models`, and its tooltip lists them.
+  The start box has the same ticking picker, and its button reads `Start with 2` while several are ticked.
+  The Combine picker stays a single-choice radio menu that picks the Combine model only.
+- **Send to N**: with several models ticked the composer row has one primary button, `Send to 2`, with the key hint `ENTER` (Ctrl+Enter does the same); New branch and Send are not shown.
+  Ask each stays visible but disabled, with the reason "Ask each uses one model. Untick the extra models first."
+- **Compare entry**: `Compare 2 answers` under an answer that other models also answered (it and its same-message cards), and a `Compare 3` button with the `Columns3` icon in the action row under an answer whose branches can be compared, and a small secondary button with the same label next to `Another branch from the same message` in a branch's header.
+- **Compare view**: a Radix dialog inset 24px from the window (full screen in the compact layout), 1px fg border, radius 10, no corner ticks.
+  Header: the label `COMPARE 3`, an `Answers` / `Table` switch (styled like the agent switch), a close icon button at the right, and under it the question the cards answer (15px, weight 500, two lines at most) after the parent's path number.
+  Under the header a row holds either a `Marked` / `Plain` switch and the legend, or one muted sentence saying why nothing is marked.
+  The answers are columns of at least 320px in one scrolling box, so they scroll together; columns are split by `line-soft` hairlines and scroll sideways when they do not fit.
+  Each column has a sticky header: path number and title, the model and token label, and two action buttons, `Continue from this one` and `Add to output` (`In output` with the accent-soft background when clipped).
+  In a column narrower than 340px the two buttons show their icons only, with the same text in their tooltips, so they stay on one row.
+  Answer text is 15px / 1.6, drawn as headings, list items, paragraphs and dark code panels; inline markdown is dropped.
+  Text only in this answer: fg on a `surface` band (radius 3, 1px 2px padding). Text also in another answer: `muted`. Code is never marked.
+  In the compact layout the columns become one, with a row of tabs (path number and title, the chosen one fg on bg) to switch between answers.
+- **Table view**: a centered column at most 1100px wide.
+  Editing: a heading, one muted paragraph, `CRITERIA (COLUMNS)` with a `Suggest criteria` button at the right, one 34px input per criterion with a remove icon button, `Add a criterion`, then `WHAT WILL BE SENT` with the request size as a mono label (`1 REQUEST TO DEMO-A · 3,320 CHARACTERS · ABOUT 830 TOKENS`) and the exact request in mono 12px on surface, at most 220px with its own scroll, then the primary `Fill table`.
+  While a request runs, the inputs are disabled and the row shows the accent pulse dot with `SUGGESTING CRITERIA` or `FILLING THE TABLE` and a Stop button. A failed fill is a box with a fail border, the reason and `Back to the criteria`.
+  The table: a label row (`COMPARISON TABLE · 3 ROWS · DEMO-A`) with `Change criteria`, `Copy` and the primary `Add to output`; a bordered table with the header in the small label style, one row per card (path number and title), cells in 14px that fill with surface on hover and open their card on click, and a faint fade at the right edge while it scrolls sideways.
+- **Tokens**: on an answer's label row after the model name, a muted mono small label `1,234 IN · 567 OUT` (plus the cost when the provider reported one). In the panel header's first row, at the right, the card's sum `1,801 TOKENS USED` (what its answers used, next to the context size of the next message), with the breakdown in its tooltip. Nothing is shown when the provider reported no usage.
 ### Context view
 
 - **Entry**: a ghost text button at the right end of the thread header's first row: a `Layers` icon, `Context`, and the rough token count of the next message as a mono small label (`~1.2K`, with `· LONG` past the long-path threshold). Its tooltip gives the exact estimate.
