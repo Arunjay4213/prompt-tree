@@ -1,17 +1,18 @@
-// JSON file store for conversations: <folder>/<id>.json under the project root, where the folder is
-// data/demo in demo mode and data/conversations in every other mode, so demo and test
+// JSON file store for conversations: <folder>/<id>.json under the data folder (server/paths.ts: the repo's
+// data folder, or the per-user folder when started with the prompt-tree command), where the folder is
+// demo in demo mode and conversations in every other mode, so demo and test
 // conversations never mix with real ones. The folder is chosen once at startup from the mode.
 // The server stores each conversation exactly as the web app sent it and never edits it.
 
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import type { ConversationSummary } from "../shared/api";
 import { SAMPLE } from "./demo/sample";
 import { MODE } from "./model";
+import { DATA_ROOT } from "./paths";
 
-export const PROJECT_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const CONVERSATIONS_DIR = join(PROJECT_ROOT, "data", MODE === "demo" ? "demo" : "conversations");
+export { PROJECT_ROOT } from "./paths";
+export const CONVERSATIONS_DIR = join(DATA_ROOT, MODE === "demo" ? "demo" : "conversations");
 
 // Callers must validate `id` with CONVERSATION_ID_PATTERN first.
 function conversationPath(id: string): string {

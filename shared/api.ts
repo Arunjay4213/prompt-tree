@@ -123,7 +123,7 @@ export type ServerMode = "live" | "demo" | "no_key";
 // One model the server can use.
 // id:           `<provider>:<model name>`, for example `openai:gpt-6-luna`; this is what requests name
 // name:         the model name alone, for example `gpt-6-luna`
-// provider:     one of `openai`, `anthropic`, `compatible`, `demo`
+// provider:     one of `openai`, `anthropic`, `compatible`, `ollama`, `opencode`, `demo`
 // providerName: the label to show: `OpenAI`, `Anthropic`, the configured name of the compatible
 //               endpoint, or `Demo`
 export type ModelInfo = { id: string; name: string; provider: string; providerName: string };
