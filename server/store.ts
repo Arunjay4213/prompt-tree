@@ -94,7 +94,7 @@ async function writeConversation(id: string, conversation: unknown): Promise<voi
 // Each entry is the tail of that id's chain. It never rejects, and it is removed when the chain is idle.
 const locks = new Map<string, Promise<void>>();
 
-async function withLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+export async function withLock<T>(id: string, work: () => Promise<T>): Promise<T> {
   const run = (locks.get(id) ?? Promise.resolve()).then(work);
   const tail = run.then(() => undefined, () => undefined);
   locks.set(id, tail);

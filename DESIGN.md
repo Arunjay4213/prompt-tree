@@ -351,6 +351,14 @@ The header is always visible.
 - **Sent**: a pass dot with a mono label (`SENT AS CONTEXT`, `AGENT STARTED`, `FILE WRITTEN`), a title, a line that says what happened, label and value rows on hairlines, and the command in a dark code box with a Copy button. **Failed**: a box with a fail border, `FAILED` and the reason.
 - **Not configured**: on the opencode tab, a surface box with `NOT CONFIGURED` and one line on how to set it up.
 
+### The agent brings you in
+
+- **Exploration bar**: a full-width strip under the top bar, laid out like the conflict bar (one row from 700px of column width, buttons on a row below when narrower), background bg. Bottom hairline in accent while an agent is waiting or taking a decision (live), else `line`. A pulsing accent dot when live, a muted dot otherwise, a `line` dot when ended.
+  A mono small label (`DECISION FOR OPENCODE`, `DECISION SENT TO OPENCODE`, `EXPLORATION ENDED`), the question in 13.5px weight 500 (two lines at most), and one muted 13px sentence that says who is waiting and the last receipt ("Sent 2m ago, seen by opencode 1m ago."). On the right: `End` (secondary, small) and `Send back to agent` (primary, small, only when it can be used). An ended exploration has no buttons.
+- **Send back dialog**: the send dialog's box (640px, near the top). `NOTE` box, `INCLUDE CARDS IN FULL (OPTIONAL)` check rows with the path number, `WHAT IS SENT` with the size label and the exact text in mono 12px on surface (at most 220px, own scroll), then one muted line saying whether an agent is waiting, Cancel and the primary `Send back to agent` (disabled with the reason while nothing is marked and no note is written).
+- **Sidebar**: a row with an exploration waiting shows `AGENT WAITING` with an accent dot, or `YOUR DECISION` with a muted dot, before the time.
+- **Cards** written by an agent for an exploration carry the robot mark with the tooltip "Written by <agent> for your decision".
+
 ### Context view
 
 - **Entry**: a ghost text button at the right end of the thread header's first row: a `Layers` icon, `Context`, and the rough token count of the next message as a mono small label (`~1.2K`, with `· LONG` past the long-path threshold). Its tooltip gives the exact estimate.

@@ -1674,6 +1674,14 @@ async function adoptAfterConflict(id: string): Promise<boolean> {
   return true;
 }
 
+// Other parts of the app that follow server events (src/explorations.ts) listen on the same stream,
+// because a browser allows only six connections per server across all tabs.
+const treeEventListeners = new Set<(event: TreeEvent) => void>();
+
+export function onTreeEvent(listener: (event: TreeEvent) => void) {
+  treeEventListeners.add(listener);
+}
+
 // Listens, from boot (which runs once), for branches a coding agent adds. EventSource reconnects by
 // itself; an event missed while disconnected is caught by the 409 of the next save.
 function watchAgentBranches() {
@@ -1682,6 +1690,7 @@ function watchAgentBranches() {
   const source = new EventSource(`/api/events?page=${encodeURIComponent(window.location.origin)}`);
   source.onmessage = (message) => {
     const event = JSON.parse(String(message.data)) as TreeEvent;
+    for (const listener of treeEventListeners) listener(event);
     if (event.type !== "agent_branch") return;
     const id = event.conversationId;
     if (!get().conversations[id]) {
