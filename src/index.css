@@ -145,6 +145,9 @@ h3 {
   line-height: 1;
   font-weight: 500;
   letter-spacing: -0.005em;
+  /* Geist's space at weight 500 and 13px is about 3px, so two words in a button read as one
+     ("Combineagain"). A little extra word spacing keeps the gap visible. */
+  word-spacing: 0.08em;
   white-space: nowrap;
   cursor: pointer;
   transition:

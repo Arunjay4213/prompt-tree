@@ -21,13 +21,13 @@ const MODES: Record<ServerModeKind, Omit<ServerMode, "kind">> = {
     dot: "bg-accent",
     tag: "Demo mode",
     short: "Demo",
-    tip: "Demo mode: no model is called and nothing is spent. The suggested question replays answers recorded from a real model, and any other question gets a sample answer (started with pnpm dev:demo)",
+    tip: "Demo mode: no model is called and nothing is spent. The suggested question replays answers recorded from a real model, and any other question gets a sample answer. For real answers, start prompt-tree with an API key in the environment or with Ollama running",
   },
   no_key: {
     dot: "bg-fail",
     tag: "No API key",
     short: "No key",
-    tip: "No API key: set a provider key in the .env file (see .env.example) and restart the server",
+    tip: "No API key: set a provider key in the environment or the .env file (see .env.example) and restart the server",
   },
   unreachable: {
     dot: "bg-fail",

@@ -20,15 +20,20 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - Keys live in `.env`. Never read, print, or commit `.env`.
 - Models come from providers. A provider is active when its key (or base URL) is set in `.env`; see "Models and providers" below.
 - `PORT` overrides the server port (the Vite proxy follows it).
+- `npx prompt-tree-app` (or `bunx prompt-tree-app`) runs `bin/prompt-tree.mjs`, built from `server/cli.ts` by `tools/build-package.mjs` (`pnpm build`, and the `prepare` script). Every dependency is bundled, so the published package has none; all packages are devDependencies.
+- The command reads provider keys from the environment, finds a running Ollama, starts in demo mode when neither is there (and prints the one line that adds a key), takes the next free port when 8787 is taken, opens the browser unless `--no-open`, and stops on Ctrl+C.
+- Data folder: a run from the repo keeps conversations in `data/` as before; the command keeps them in the per-user folder (`server/paths.ts`), because the npx cache can be replaced at any time. Existing files are never moved.
+- Scripts stay plain Node, so they run in cmd and PowerShell too.
 
 ## Layout of the code
 
 - `shared/api.ts` is the contract: the conversation data shapes and the HTTP API. Read it first.
-- `server/` is a small Hono server: a stateless streaming proxy to the model providers plus a JSON file store (`data/conversations/<id>.json`, or `data/demo/<id>.json` in demo mode).
+- `server/` is a small Hono server: a stateless streaming proxy to the model providers plus a JSON file store (`data/conversations/<id>.json`, or `data/demo/<id>.json` in demo mode; under the per-user folder instead when started with the `prompt-tree` command).
 - `server/providers/` has one file per provider. Each exports the same small function shape, so adding a provider is adding one file and one line in the registry.
 - `src/` is the React app (Vite, TypeScript, Tailwind v4, `@xyflow/react` for the canvas, zustand for state, Radix primitives for tooltips and dialogs).
 - `src/tree.ts` holds all tree logic as pure functions over `Conversation`.
 - `src/store.ts` holds the state, the streaming, and the saving.
+- `src/deliver.ts` holds the prompt of the split into points and the tree exports (Markdown, JSON Canvas), as pure functions.
 - The web app owns the conversation state. It saves the whole conversation with `PUT` after changes. The server never edits a conversation.
 
 ## Engineering rules
@@ -60,6 +65,7 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - Cards can be **folded** to one line, and a card can **hide its branches** (the whole subtree below it), so a big tree stays readable.
 - **Clips**: the user marks whole answers or selected excerpts, from any branch, for the final output.
 - The **Output** tab lists the clips in order, lets the user reorder and remove them, copy them as markdown, or ask the model to combine them into one final document.
+- **Branch states**: a branch is open, chosen or rejected (see "Decide and deliver").
 
 ### Model context
 
@@ -90,7 +96,7 @@ The numbers are computed from the tree, never stored.
 
 ### Models and providers
 
-- Providers: `openai` (OpenAI Responses API), `anthropic` (Claude, Messages API), `compatible` (any OpenAI-compatible Chat Completions endpoint, for example OpenRouter, Ollama, LM Studio, Groq, or Gemini's compatible endpoint), `opencode` (a local opencode V2 server the person runs with `opencode serve`), and `demo` (recorded and sample answers, see "Demo mode" below).
+- Providers: `openai` (OpenAI Responses API), `anthropic` (Claude, Messages API), `compatible` (any OpenAI-compatible Chat Completions endpoint, for example OpenRouter, Ollama, LM Studio, Groq, or Gemini's compatible endpoint), `ollama` (a running Ollama found at startup on its default address or `OLLAMA_HOST`, every installed model offered, skipped when `COMPATIBLE_BASE_URL` already points at it), `opencode` (a local opencode V2 server the person runs with `opencode serve`), and `demo` (recorded and sample answers, see "Demo mode" below).
 - A model id is `<provider>:<model name>`, for example `openai:gpt-6-luna` or `anthropic:claude-opus-5-5`.
 - `.env` decides what is available: `OPENAI_API_KEY` with optional `OPENAI_MODELS`; `ANTHROPIC_API_KEY` with optional `ANTHROPIC_MODELS`; `COMPATIBLE_BASE_URL` with `COMPATIBLE_MODELS`, optional `COMPATIBLE_API_KEY` and `COMPATIBLE_NAME`. `OPENCODE_URL` and `OPENCODE_PASSWORD` (the opencode server's own password) with optional `OPENCODE_MODELS`; `DEFAULT_MODEL` picks the default.
 - The opencode provider never sees a model login: opencode holds the person's access (a ChatGPT plan, Copilot, API keys, local models) and prompt-tree only talks to its local server. Each request uses a fresh opencode session with every tool denied, sends the branch's history as one transcript prompt, and deletes the session afterwards. prompt-tree gives opencode a plain chat agent of its own (a file in the work folder it uses for sessions), so opencode's coding instructions are replaced. Sessions are titled `prompt-tree request`, and leftovers with that title are removed at startup.
@@ -111,8 +117,9 @@ The numbers are computed from the tree, never stored.
 - `GET /api/health` in demo mode carries `demo.suggestedPrompt`, the sample's first question.
   The start screen offers it as a "Try: ..." button.
 - Each demo answer streams in small pieces over about two seconds. It is chosen by these rules, first match wins:
-  1. Combine: the sample's combined document when every collected item comes from the sample (its text, ignoring whitespace, is found in one of the sample's recorded answers).
-     Otherwise a demo document that says demo mode does not call a model, then the collected items in order, each under a short heading with its branch.
+  1. Combine: the sample's combined document when every collected item comes from the sample (its text, ignoring whitespace, is found in one of the sample's recorded answers), with its source markers renumbered to the request's pieces.
+     Otherwise a demo document that says demo mode does not call a model, then the collected items in order, each under a short heading with its branch and ending with its source marker.
+     The split into points: the points in `server/demo/script.json` (`checklist`, written from the sample's four collected answers) when every piece is one of the sample's clips, renumbered to the request's pieces; otherwise the paragraphs of each piece as points, with the piece's branch as the topic.
   2. The Ask each rewrite: a JSON array with one prompt per option.
      When the question says "each" (or "each one", "each option", "each of them"), the first of those words is replaced with the option title ("What does each cost?" becomes "What does Trains cost?"); otherwise the prompt is "For <option>, <question>" with the question's first letter in lower case.
      When the question equals the sample's Ask each question, the sample's recorded prompts instead.
@@ -184,13 +191,46 @@ The numbers are computed from the tree, never stored.
 - **Comparison table** (`TableFlow`: `idle`, `editing`, `suggesting`, `filling`, `failed`): the person types criteria or asks the model to suggest them (one request, `CRITERIA_SYSTEM`), then fills the table (one request, `TABLE_SYSTEM`); each request is shown in full before it runs. The model gets the question and each branch's own questions and answers (at most 6,000 characters each) and replies with JSON. The table is saved in `Conversation.tables` (one per turn; a new one replaces it). Add to output adds it as one excerpt clip of the turn the branches leave from, as markdown with each row's path number.
 - **Tokens**: a provider's final event may carry `usage` (`StreamEvent` done); it is stored on the turn (`Turn.usage`) and summed per card (`tree.cardUsage`). OpenAI (Responses `usage`), Anthropic (final message `usage`, cache reads and writes added to input), compatible (`stream_options.include_usage`; servers that ignore it report nothing) and opencode (each step's `tokens` and `cost`) report it. Only opencode reports a cost; prompt-tree keeps no price list, so no other cost is shown. Demo mode reports estimated counts.
 - Demo mode: demo-b answers the generic sample answer in other words, so a message sent to both demo models shows marked differences. The two table requests replay recorded criteria and cells for the sample's three options, and otherwise build cells from each option's sentences.
+### Decide and deliver
+
+- A branch's state is `BranchDecision` (`shared/api.ts`): `open` (the default, also for threads saved before states existed), `chosen` or `rejected`, the last two with a one-line `reason` ("" when none, at most 200 characters, line breaks become spaces).
+  Transitions: `chooseBranch`, `rejectBranch`, `reopenBranch` (drops the reason), `setDecisionReason` (only on chosen or rejected). Choosing or rejecting keeps a reason already typed.
+  The root and empty branches have no state (`decisionAllowed`).
+- The thread header of a branch with messages has the Open / Chosen / Rejected switch and, while chosen or rejected, the reason box (Enter or leaving saves, Escape puts back the saved reason).
+  The card header has a flag button (hover, or always on touch screens) with a menu; choosing a state there in the wide layout selects the card and puts the focus in its reason box.
+  A rejected card fades to 45% (its face and overview), and comes back to full strength on hover and while selected.
+- Combine numbers what it sends as pieces (`clipPieces`, or `pointPieces` for ticked points) and asks the model to end every part with `<!-- sources: 1, 3 -->`.
+  `startOutputFrom` stores `output.sources`: the pieces' branches (`refs`) and a fingerprint of each source branch (`branchVersion`, over its turns' ids, statuses, prompts and answers).
+  `documentParts` splits the document at the markers (a marker still arriving is hidden); each part shows links to its branches.
+  `changedSources` lists source branches whose fingerprint changed or that were deleted; their parts say "May be out of date" and a note above the document offers Combine again.
+  Documents saved before sources existed show no links. Copy, Download and Print use the document without markers (`cleanDocument`).
+- Checklist combine: Pick points first sends the numbered pieces with `CHECKLIST_SYSTEM` (`src/deliver.ts`) and expects a JSON array of `{topic, point, pieces}`; `parseChecklist` keeps valid points and drops piece numbers out of range.
+  The run is the named state `ChecklistRun` in the store (`idle`, `splitting`, `failed`); the reply is collected silently. The points are stored in `conversation.checklist` with the clip ids they were split from, all ticked.
+  While a checklist matches the clips (`checklistOutdated` false) and has a ticked point, Combine writes from the ticked points only (the button says how many). When the clips change, the points are greyed out with a note and Combine uses the clips again.
+  Show what will be sent lists the exact system prompt and message of the Combine call and, while there are no usable points, of the split.
+- The decision record (`decisionRecord`) is built from the states with no model call: chosen branches, rejected branches, and open questions (open branches with an answer that are not an ancestor of a chosen branch and not inside a rejected one), each with its reason or the last question asked.
+  It is shown in the Output tab once a state exists. Add to the output (`output.decisionRecord`, `included` or `left_out`) appends it to Copy clips, the document's Copy, Download and Print.
+- Export: the document as Markdown (Download) or PDF (Print or save as PDF opens the browser's print dialog for the rendered document alone, in a hidden frame with a plain print style; no PDF library).
+  The whole tree as Markdown (`treeMarkdown`: every card in tree order under `## <path number> <title> (<state>)`, where it branches from, its reason, its turns, then the decision record) and as JSON Canvas 1.0 (`jsonCanvas`: one text node per card, laid out left to right, every card including hidden ones, an edge per branch labelled with the message it leaves after, chosen cards preset color 4 and rejected 1).
+  Headings inside answers are moved three levels down (`shiftHeadings`) so they nest under the card's headings.
+
+### Import chats
+
+- `src/importChats.ts` reads ChatGPT (`mapping` of nodes with `parent`; `children` is ignored because newer exports drop it), Claude (`chat_messages` with `parent_message_uuid` since 2026, otherwise one line by time) and Open WebUI (`chat.history.messages` with `parentId`) exports into one message shape, then builds conversations. Every field is optional.
+- Hidden messages (system, memory, custom instructions, reasoning, browsing results) are left out; their children hang from the nearest shown ancestor. Code and code output are kept as fenced blocks. Images and files become a placeholder line; a message is never dropped for being only a file.
+- A turn is a prompt and the line of answer messages after it. The line the person last looked at (ChatGPT `current_node`, Open WebUI `currentId`, else the newest leaf) continues each card; every other version (an edit or a regenerated answer) is a branch card after the previous turn, ordered by time. A regenerated answer's branch repeats the prompt and is titled `Other answer: <prompt>`.
+- A tree has one first card, so other versions of the very first message become separate conversations `<title>, version N` with ids `<id>-vN`.
+- A prompt with no answer in the file is a `failed` turn with the reason "This message has no answer in the imported file."
+- The conversation id is `<source>-<source id>` (or a hash of the source id), so a second import finds it: such chats show as already imported and the save uses `X-Base-Version: new`, which the server refuses for an existing file.
+- Imported conversations have `imported: { source, sourceId, importedAt }`, titles with source `user` (never retitled), and turn models `<source>:<model>`, shown as the model name and never sent (retry and new messages use an available model).
+- The file is parsed in a worker (`src/importWorker.ts`), so the page keeps drawing; only picked chats are built and saved, one at a time. The server's list keeps each file's summary until the file changes, so thousands of imported conversations do not slow the sidebar.
 
 ### Send to a coding agent
 
 - The top bar's terminal button (wide layout) and Send to coding agent in the Output tab start select mode; from the Output tab the output is included from the start.
 - The flow is the named state `HandoffState` in `src/store.ts`: `idle`, `selecting`, `composing` (dialog open), `sending`, `sent`, `failed`, and every step is a named function (`startSelecting`, `togglePickedCard`, `togglePickedBranch`, `openComposer`, `closeComposer`, `sendHandoff`, `retryHandoff`, `cancelHandoff`). A flow belongs to one conversation; another open conversation sees `idle`.
 - In select mode a click on a card picks or unpicks it instead of opening it, and the card's row buttons are hidden. Select branch picks the card and every card below it, or unpicks them when all are picked.
-- The document is built in the browser by `handoffDocument` in `src/tree.ts`, so the preview is exactly what is sent: the optional instruction, a short header, the output when included (the combined document when it has text, else the clips), then for every picked card the turns on its path from the root and its own turns. Each turn is written once, cards in tree order, each under a heading with its path number and where it branches from. Only turns with an answer are written. Nothing picked and no output is refused.
+- The document is built in the browser by `handoffDocument` in `src/tree.ts`, so the preview is exactly what is sent. In order: a short header with the first question; `## Excerpts` with the output when included (the combined document with each part tagged with its branches, else the clips each tagged with its branch) and the turns of the picked cards: by default every picked card's turns on its path from the root and its own, each shared turn written once; with the dialog's switch "Only the picked cards' own messages" (`cardTurns: "own"`, off by default) only their own turns (cards in tree order, each tagged with its path number and where it branches from, only turns with an answer; turns the person left out of a card's context are still written, because the hand-off is the record; a card that starts from a summary brings its summary text, marked as a summary of the path it replaced, and its path above is not written, as in its context); `## Constraints` (the dialog's constraints box, one per line); `## Decided`, `## Rejected options (do not bring these back)` and `## Open questions (ask the user, do not guess)` from the branch states; `## Task` last (the task box, or a line asking the agent to ask the user). Nothing picked, no output and no states is refused.
 - opencode (`POST /api/handoff/opencode`): a new normal session (opencode's default agent, no permission overrides) with `location.directory` set to the project folder, never deleted. Context only posts the document with `resume: false` (it waits in the session inbox, no model call); Send and start posts it as a normal prompt. Demo mode and a missing `OPENCODE_URL` report the target as not configured in `GET /api/health`.
 - Claude Code (`POST /api/handoff/file`): the server writes `.prompt-tree/context-<date-time>.md` inside the typed folder (absolute or `~/`, must exist, never created), creates only that folder and file, never overwrites (a taken name gets a number), and appends `.prompt-tree/` to the project's `.gitignore` only when the person ticks the box. The command is `cd <folder> && claude "$(cat <file>)"`, or, above 100,000 bytes (one shell argument is limited to 128 KiB on Linux), a prompt that asks Claude Code to read the file.
 - The project folder is remembered in the browser. Failures show the server's reason (not configured, not reachable, wrong password, folder missing).

@@ -16,7 +16,27 @@ To look around first, [demo mode](#try-it-in-one-minute) needs no API key and re
 - Read the whole conversation a branch can see, from the first question down, inside the branch itself.
 - Collect whole answers or selected excerpts from any branch, combine them into one document, and pick the model for each message.
 
-## Try it in one minute
+## Start it in one command
+
+You need Node 22 or newer.
+
+```sh
+npx prompt-tree-app
+```
+
+With Bun installed, `bunx prompt-tree-app` does the same (the server still runs on Node).
+Until the package is published on npm, run it straight from GitHub with `npx github:Arunjay4213/prompt-tree` (the first start builds the app and takes about a minute).
+
+It opens prompt-tree in your browser, with nothing to set up:
+
+- API keys already in your environment are used (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and the other variables in `.env.example`).
+- A running Ollama on this machine is found by itself, and all its installed models are offered.
+- With no key and no Ollama, it starts in demo mode and prints the one line that adds a key, for example `OPENAI_API_KEY=sk-... npx prompt-tree-app` (in PowerShell: `$env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app`).
+- Conversations are saved in your user folder, so they are still there next time: `~/.local/share/prompt-tree` on Linux and WSL, `~/Library/Application Support/prompt-tree` on macOS, `%APPDATA%\prompt-tree` on Windows.
+- If port 8787 is taken it uses the next free one, and Ctrl+C stops it.
+  `--port <number>` picks the port, `--no-open` does not open the browser, `--demo` forces demo mode, and `--help` lists the options.
+
+## Try it from a clone
 
 You need Node 22 or newer and pnpm.
 If `pnpm -v` does not print a version, install pnpm with `npm install -g pnpm`.
@@ -57,7 +77,7 @@ You can set several and pick the model per message.
   Claude support is written against Anthropic's current API but has not yet been verified with a real key.
 - **Any OpenAI-compatible endpoint** (Chat Completions): `COMPATIBLE_BASE_URL` and `COMPATIBLE_MODELS`, plus `COMPATIBLE_API_KEY` if the endpoint needs one and `COMPATIBLE_NAME` for the label in the model picker.
   OpenRouter: `COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1` with your OpenRouter key.
-  Ollama on the same machine: `COMPATIBLE_BASE_URL=http://localhost:11434/v1` and no key.
+  Ollama on the same machine needs no setting: a running Ollama is found by itself (`OLLAMA_HOST` points it elsewhere).
 - **opencode**: run `opencode serve`, set `OPENCODE_URL` to the address it prints and `OPENCODE_PASSWORD` to its password, and optionally `OPENCODE_MODELS` (as `provider/model`).
   opencode supplies whatever access it holds, such as a ChatGPT plan, GitHub Copilot, API keys or local models, and prompt-tree never sees those logins.
   Each answer runs in a new opencode session with every tool denied, and the session is deleted afterwards.
@@ -147,17 +167,36 @@ Both keep what the model sees for every message exactly the same.
 **Add to output** under an answer saves the whole answer, and a text selection saves an excerpt.
 The Output tab lists what you saved.
 You can reorder, remove or copy the items, add an optional instruction, and press **Combine into one document** to have the model write the final text.
-The result can be copied or downloaded as a `.md` file.
+The result can be copied, downloaded as a `.md` file, or printed and saved as PDF with the browser's own print dialog.
+
+Each part of the combined document ends with links to the branches it came from; a click goes to that card.
+When one of those branches changes later (a new message, a retry), the document says which parts may be out of date and offers Combine again.
+
+**Pick points first** is an optional step before Combine: the model splits what you collected into short points, grouped by topic, each with the branch it came from.
+You tick the points you want, and Combine then writes the document from the ticked points only.
+Show what will be sent, under the buttons, shows the exact text of each model call before it runs.
 
 ![The Output tab in reading mode with collected answers, the combine instruction, and the combined document below them](docs/output.png)
+
+### Deciding
+
+A branch can be open, chosen or rejected, with an optional one-line reason.
+Set it with the Open, Chosen and Rejected switch under the branch's title, or with the flag button on the card's header (shown on hover), which then puts the cursor in the reason box.
+A chosen card shows a small check, a rejected card a cross, and a rejected card fades on the canvas; it is never hidden, and Open brings it back.
+
+Once something is chosen or rejected, the Output tab shows a decision record built from the states and reasons, without a model call: what was decided, the options that were rejected and why, and the open questions (open branches that are not on the way to a chosen one).
+Add to the output puts it at the end of what is copied, downloaded and printed.
+
+The Output tab can also export the whole tree: as one Markdown file (every card under a heading with its path number, title and state), or as a JSON Canvas file (jsoncanvas.org) that opens in Obsidian and other canvas tools.
 
 ### Send to a coding agent
 
 When the tree has worked something out, you can hand it to a coding agent as its starting context.
 Press the terminal button in the top bar (or Send to coding agent in the Output tab), then click the cards you want.
 Select branch on a card picks it and every card below it, and one switch adds the output (the combined document, or the collected clips).
-Send to coding agent opens a dialog with an optional instruction, a preview of the markdown document, and its size in characters and rough tokens.
-For every picked card the document holds the questions and answers on its path from the first question, each shared turn written once, in tree order.
+Send to coding agent opens a dialog with an optional task and optional constraints (one per line), a preview of the markdown document, and its size in characters and rough tokens.
+The document is short and ordered for an agent: the first question, then the excerpts (the output, and the questions and answers of the picked cards on their path from the first question, each shared turn once), each tagged with the branch it came from; the constraints; the decisions with their reasons; the rejected options with theirs, so the agent does not bring them back; the open questions, marked "ask the user, do not guess"; and the task last.
+The switch "Only the picked cards' own messages" leaves out the turns above them, for a shorter document.
 
 - **opencode**: with `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set, prompt-tree creates a new session in your `opencode serve` for the project folder you type, with your normal agent and tools, and keeps it.
   Send as context only queues the document without calling a model; it reaches the agent with your first message in that session.
@@ -169,6 +208,25 @@ For every picked card the document holds the questions and answers on its path f
 
 The document goes only to your own disk and your own opencode server.
 Demo mode supports selecting, the preview, copy and save, and writing the Claude Code file; the opencode target shows how to set it up.
+
+### Import your ChatGPT or Claude history
+
+**Import chats**, under New conversation in the sidebar, brings in a data export from ChatGPT, Claude or Open WebUI.
+Every edited message and every regenerated answer in it becomes its own branch card, so the versions a chat app hides show up as a map.
+The line you last looked at in the chat app stays on the first card, and the other versions branch off where they were made, in the order they were made.
+
+- ChatGPT: Settings, Data controls, Export data, then unzip and pick `conversations.json` (large exports split it into `conversations-000.json`, `conversations-001.json` and so on: pick them all).
+- Claude: Settings, Privacy, Export data, then unzip and pick `conversations.json`.
+  Claude exports from 2026 on hold edits and retries; older ones hold only the shown line, and Claude exports never name the model.
+- Open WebUI: the JSON from Export chat or Export all chats.
+
+The file is read in your browser and never uploaded; only the chats you import are saved, on your own disk.
+The list shows each chat's title, date, number of messages and number of branches, with branched chats first, and you can search by title and pick some or all.
+Images and files become a line such as `[Image: map.png]`, because the export holds no file contents; code blocks, tool output and long chats come in as they are.
+Hidden system messages, memory and reasoning steps are left out.
+A chat whose very first message was edited or regenerated becomes one conversation per version ("..., version 2"), because a tree has one first card.
+A chat imported before is shown as already imported and is never saved twice.
+Imported conversations say where they came from in the sidebar and work like any other: continue any branch with any model.
 
 ### Models
 
@@ -219,8 +277,9 @@ Alt+N starts a new conversation from anywhere in the app.
 ## Privacy
 
 - The server listens only on 127.0.0.1, so other machines cannot reach it.
-- Your keys stay in `.env` on your machine and are sent only to the provider you configured.
-- Conversations are JSON files on your disk: `data/conversations`, or `data/demo` in demo mode.
+- Your keys stay in your environment or `.env` on your machine and are sent only to the provider you configured.
+- Conversations are JSON files on your disk: in the per-user folder above when started with `npx`, or in the clone's `data/conversations` with `pnpm dev`; demo mode uses a `demo` folder next to it.
+- An imported export is read in the browser; nothing of it leaves your machine.
 - Nothing is sent anywhere else: there are no analytics, and fonts and icons are bundled.
 - Unsent drafts and interface preferences (panel width, chosen model, dismissed tip) are kept in the browser's local storage.
 
@@ -250,11 +309,14 @@ The two demo models are `demo-a` and `demo-b`.
 - `shared/api.ts` - the contract between the web app and the server: data shapes and the HTTP API.
 - `server/index.ts` - the Hono server: JSON routes, the streaming route, and serving the built app.
 - `server/model.ts` - the model registry: available models, the server mode, and routing a request to its provider.
-- `server/providers/` - one file per provider (OpenAI, Anthropic, compatible, opencode, demo).
+- `server/cli.ts` - the `npx prompt-tree-app` command: port, browser, demo-mode choice; bundled with the server into `bin/` by `tools/build-package.mjs`.
+- `server/paths.ts` - where the server finds its files and keeps conversations.
+- `server/providers/` - one file per provider (OpenAI, Anthropic, compatible, Ollama, opencode, demo).
 - `server/demo/` - the recorded sample conversation for demo mode and the question that was asked with Ask each.
 - `server/store.ts` - the JSON file store with atomic writes and the version check.
 - `src/tree.ts` - all tree logic as pure functions (branch, split, merge, delete, context, numbering, layout).
 - `src/store.ts` - the app state, streaming, and saving.
+- `src/importChats.ts` and `src/importWorker.ts` - reading ChatGPT, Claude and Open WebUI exports into trees, off the page's thread.
 - `src/components/` - the React interface: canvas, cards, panel, sidebar, top bar, composer.
 - `tools/e2e.mjs` - the browser run behind `pnpm e2e`.
 - `docs/` - the images in this README.
@@ -265,6 +327,8 @@ The two demo models are `demo-a` and `demo-b`.
 ## Development
 
 - `pnpm typecheck` checks the web app and the server.
+- `pnpm build` builds the web app into `dist/` and the `prompt-tree` command into `bin/`; `pnpm install` runs it too (the `prepare` script, which is also what makes `npx github:...` work).
+- `node bin/prompt-tree.mjs` runs the command the way `npx` does, with conversations in the per-user folder.
 - `pnpm build` then `pnpm start` serves the built app from the server alone, on http://127.0.0.1:8787.
   To try the built app in demo mode, run `pnpm build`, then `pnpm start:demo`, and open http://127.0.0.1:8787.
 - `pnpm e2e` drives the running demo app in a real browser through the main flows.

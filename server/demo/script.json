@@ -1,5 +1,75 @@
 {
   "askEach": {
     "question": "What does each cost to run per month, and what breaks first as the data grows? Keep it short."
+  },
+  "checklist": {
+    "note": "The split into points of the sample's four collected answers (Pick points first in the Output tab). Piece numbers are the sample's clip order.",
+    "points": [
+      {
+        "topic": "Monthly cost",
+        "point": "PostgreSQL full-text search has no separate service fee if PostgreSQL already runs; extra storage and capacity for a million documents may add roughly $20-$100+ per month.",
+        "pieces": [
+          1
+        ]
+      },
+      {
+        "topic": "Monthly cost",
+        "point": "pg_trgm is free inside PostgreSQL: $0 extra if the database has capacity, otherwise a larger instance and more storage.",
+        "pieces": [
+          3
+        ]
+      },
+      {
+        "topic": "Monthly cost",
+        "point": "A small managed Meilisearch or Typesense setup costs roughly $50-$300 per month, managed OpenSearch $100-$500+; self-hosting is cheaper but adds maintenance and backups.",
+        "pieces": [
+          4
+        ]
+      },
+      {
+        "topic": "What breaks first",
+        "point": "Full-text search: query latency or write performance, as the index grows and updates compete for resources; index bloat and relevance limits may follow.",
+        "pieces": [
+          1
+        ]
+      },
+      {
+        "topic": "What breaks first",
+        "point": "pg_trgm: search latency, because broad or very short substring searches match many rows, and patterns under three characters get little help from the index.",
+        "pieces": [
+          3
+        ]
+      },
+      {
+        "topic": "What breaks first",
+        "point": "Dedicated engine: RAM and disk headroom, since indexes can be several times larger than the source data; indexing lag or query latency comes next.",
+        "pieces": [
+          4
+        ]
+      },
+      {
+        "topic": "Setup",
+        "point": "Add a generated tsvector column over title and body, and a GIN index on it.",
+        "pieces": [
+          2
+        ]
+      },
+      {
+        "topic": "Setup",
+        "point": "Search with websearch_to_tsquery and order by ts_rank, limited to 20 results.",
+        "pieces": [
+          2
+        ]
+      },
+      {
+        "topic": "Caveats",
+        "point": "All cost figures depend heavily on document size, traffic, replicas and provider; test with the real documents and workload.",
+        "pieces": [
+          1,
+          3,
+          4
+        ]
+      }
+    ]
   }
 }

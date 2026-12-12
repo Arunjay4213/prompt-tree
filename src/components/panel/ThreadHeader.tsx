@@ -18,6 +18,7 @@ import { plural } from "../../text";
 import * as tree from "../../tree";
 import { MenuItem, MoreMenu } from "../Menu";
 import { Button, ConfirmDialog, LabelSm, Tip } from "../ui";
+import { DecisionSwitch, ReasonField } from "../Decision";
 import { ContextButton } from "../context/ContextMarks";
 import { GenerationPicker, type Generation } from "./Generations";
 
@@ -40,6 +41,8 @@ type HeaderFacts = {
   costUsd: number | null;
   usageCounted: number;
   usageAnswers: number;
+  decision: Thread["decision"]; // the stored state (undefined: open)
+  canDecide: boolean; // a branch with messages can be chosen or rejected
 };
 
 function headerFacts(conv: Conversation, thread: Thread): HeaderFacts {
@@ -69,6 +72,8 @@ function compareFacts(conv: Conversation, thread: Thread) {
     costUsd: usage.costUsd,
     usageCounted: usage.counted,
     usageAnswers: usage.answers,
+    decision: thread.decision,
+    canDecide: tree.decisionAllowed(conv, thread.id).ok,
   };
 }
 
@@ -109,19 +114,10 @@ export const ThreadHeader = memo(function ThreadHeader({
           <ContextButton threadId={threadId} />
         </div>
         <TitleRow key={threadId} threadId={threadId} facts={facts} />
-        {!facts.isRoot && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              icon={GitBranchPlus}
-              data-testid="sibling-branch"
-              tip="Starts another empty card from the same message this one came from."
-              onClick={() => branchFromSameMessage(threadId)}
-            >
-              Another branch from the same message
-            </Button>
-            {facts.compareTurn !== null && (
+        {!facts.isRoot && <DecisionRow threadId={threadId} facts={facts} />}
+        {facts.compareTurn !== null && (
               <Button
+                className="mt-2"
                 size="sm"
                 icon={Columns3}
                 data-testid="header-compare"
@@ -135,8 +131,6 @@ export const ThreadHeader = memo(function ThreadHeader({
                 Compare <span className="num">{facts.compareCount}</span>
               </Button>
             )}
-          </div>
-        )}
       </div>
     </header>
   );
@@ -282,5 +276,32 @@ function CardTokens({ facts }: { facts: HeaderFacts }) {
         {shortTokens(total)} tokens used{facts.costUsd !== null ? ` · ${dollars(facts.costUsd)}` : ""}
       </span>
     </Tip>
+  );
+}
+
+// For a branch: another branch from the same message, and the state switch (Open, Chosen,
+// Rejected) with the one-line reason under it while the branch is chosen or rejected.
+function DecisionRow({ threadId, facts }: { threadId: string; facts: HeaderFacts }) {
+  const decision = facts.decision ?? { kind: "open" as const };
+  return (
+    <>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <Button
+          size="sm"
+          icon={GitBranchPlus}
+          data-testid="sibling-branch"
+          tip="Starts another empty card from the same message this one came from."
+          onClick={() => branchFromSameMessage(threadId)}
+        >
+          Another branch from the same message
+        </Button>
+        {facts.canDecide && <DecisionSwitch threadId={threadId} decision={decision} />}
+      </div>
+      {facts.canDecide && decision.kind !== "open" && (
+        <div className="mt-2">
+          <ReasonField key={`${threadId}:${decision.kind}`} threadId={threadId} decision={decision} />
+        </div>
+      )}
+    </>
   );
 }

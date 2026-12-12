@@ -15,7 +15,7 @@ export type ProviderRequest = { system?: string; messages: ChatMessage[] };
 // One model provider. `modelNames` is empty when the provider is not configured in the environment.
 // `complete` streams text through `onText` and returns how the answer ended, exactly once.
 export type Provider = {
-  id: "openai" | "anthropic" | "compatible" | "opencode" | "demo";
+  id: "openai" | "anthropic" | "compatible" | "ollama" | "opencode" | "demo";
   label: string;
   modelNames: string[];
   complete: (modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal) => Promise<AnswerEnd>;

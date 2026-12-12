@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { BranchKind, ChatMessage, Clip, ComparisonTable, ContextPin, Conversation, FinalOutput, SiblingSet, Thread, TitleSource, Turn, Usage } from "../shared/api";
+import type { BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -1008,27 +1008,33 @@ export function layoutTree(
 
 // ---------- send to a coding agent ----------
 
-// What the person picked to send: cards (thread ids), whether the output goes along, and an
-// optional instruction for the agent.
-export type HandoffPick = { threadIds: string[]; includeOutput: boolean; instruction: string };
+// What the person picked to send: cards (thread ids), whether the output goes along, an optional
+// instruction (the task) and optional constraints (one per line) for the agent.
+// cardTurns: "path" sends each picked card's turns on its path from the first question plus its own
+// (the default: an answer often depends on the turns above it); "own" sends only the picked cards'
+// own turns, for a shorter document.
+export type HandoffCardTurns = "path" | "own";
+export type HandoffPick = { threadIds: string[]; includeOutput: boolean; instruction: string; constraints: string; cardTurns: HandoffCardTurns };
 
 // ready:   the markdown document, and how many cards and turns it holds.
 // refused: nothing to send, with the reason.
 export type HandoffDocument = { kind: "ready"; text: string; cards: number; turns: number } | { kind: "refused"; reason: string };
 
-// The output that "include the output" adds: the combined document when it has text, otherwise
-// the collected clips, otherwise nothing.
+// The output that "include the output" adds: the combined document when it has text (each part
+// tagged with the branches it came from), otherwise the collected clips (each tagged with its
+// branch), otherwise nothing.
 export type HandoffOutput = { kind: "combined"; text: string } | { kind: "clips"; count: number; text: string } | { kind: "none" };
 
 export function handoffOutput(conv: Conversation): HandoffOutput {
   const output = conv.output;
-  if (!outputInFlight(output) && output.status !== "failed" && output.text.trim() !== "") return { kind: "combined", text: output.text.trim() };
+  if (!outputInFlight(output) && output.status !== "failed" && output.text.trim() !== "") return { kind: "combined", text: taggedDocument(conv) };
   if (conv.clips.length > 0) {
-    // One heading level lower, so the clips sit under the output's own heading.
+    const numbers = pathNumbers(conv);
     const text = conv.clips
       .map((clip) => {
         const thread = findThread(conv, clip.threadId);
-        return `### ${thread ? threadTitle(thread) : "Clip"}\n\n${clipText(conv, clip).trim()}`;
+        const name = thread ? `branch ${numbers[thread.id] ?? "?"} (${threadTitle(thread)})` : "a deleted branch";
+        return `### ${clip.kind === "excerpt" ? "Excerpt" : "Answer"} from ${name}\n\n${shiftHeadings(clipText(conv, clip).trim(), 3)}`;
       })
       .join("\n\n");
     return { kind: "clips", count: conv.clips.length, text };
@@ -1037,7 +1043,7 @@ export function handoffOutput(conv: Conversation): HandoffOutput {
 }
 
 // Threads in tree order: a thread, then each of its branches (in drawn order) with everything below it.
-function treeOrder(conv: Conversation): Thread[] {
+export function treeOrder(conv: Conversation): Thread[] {
   const order: Thread[] = [];
   const visit = (thread: Thread) => {
     order.push(thread);
@@ -1047,64 +1053,90 @@ function treeOrder(conv: Conversation): Thread[] {
   return order;
 }
 
-// Where a card sits, for its heading: "ROOT", or "Branch 1.2" with the message it leaves from.
-function placeLine(conv: Conversation, thread: Thread, numbers: Record<string, string>): { heading: string; from: string | null } {
+// Where a card sits: "ROOT" or "1.2", and for a branch the line that says what it leaves from.
+export function placeLine(conv: Conversation, thread: Thread, numbers: Record<string, string>): { number: string; from: string | null } {
   const number = numbers[thread.id] ?? "?";
-  if (thread.parent === null) return { heading: `ROOT: ${threadTitle(thread)}`, from: null };
+  if (thread.parent === null) return { number, from: null };
   const parent = findThread(conv, thread.parent.threadId);
   const at = parent ? parent.turns.findIndex((t) => t.id === thread.parent!.turnId) + 1 : 0;
   const parentName = parent ? (parent.parent === null ? "ROOT" : `branch ${numbers[parent.id] ?? "?"}`) : "an earlier card";
   if (thread.branchKind === "same-message") {
-    return { heading: `Branch ${number}: ${threadTitle(thread)}`, from: `Answers message ${at} of ${parentName} again, with another model; it did not see that answer.` };
+    return { number, from: `Answers message ${at} of ${parentName} again, with another model; it did not see that answer.` };
   }
-  return { heading: `Branch ${number}: ${threadTitle(thread)}`, from: `Branches from ${parentName}, after message ${at}.` };
+  return { number, from: `Branches from ${parentName}, after message ${at}.` };
 }
 
-// The document handed to a coding agent. For every picked card: the questions and answers on its
-// path from the first question down, then its own. A turn shared by several picked cards is written
-// once. Cards come in tree order (the order of the path numbers), each under a heading that says
-// where it sits in the tree, so the order does not depend on the order of picking. Only turns with
-// an answer are written (the same rule as the model context). The output, when included, comes first.
+// The document handed to a coding agent, short and in the order an agent reads best:
+// 1. a short header with the first question;
+// 2. the excerpts, each tagged with its branch: the output (when included), then the own messages
+//    turns of every picked card: by default the turns on its path from the first question and its
+//    own, each shared turn written once; with cardTurns "own" only its own (cards in tree order,
+//    only turns with an answer);
+// 3. the constraints the person typed;
+// 4. the decisions with their reasons, the rejected options with theirs (so the agent does not
+//    bring them back), and the open questions marked "ask the user, do not guess", when the tree
+//    has branch states;
+// 5. the task (the instruction) last.
 export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffDocument {
   const picked = pick.threadIds.map((id) => findThread(conv, id)).filter((t): t is Thread => t !== undefined);
   const output = pick.includeOutput ? handoffOutput(conv) : ({ kind: "none" } as const);
-  if (picked.length === 0 && output.kind === "none") return { kind: "refused", reason: "Select at least one card." };
+  const record = decisionRecordSections(conv, "##");
+  const decided = record.decided !== "" || record.rejected !== "" || record.open !== "";
+  if (picked.length === 0 && output.kind === "none" && !decided) return { kind: "refused", reason: "Select at least one card." };
 
+  const numbers = pathNumbers(conv);
   const included = new Set<string>();
   for (const thread of picked) {
-    for (const { turn } of inheritedTurns(conv, thread.id)) included.add(turn.id);
+    if (pick.cardTurns === "path") for (const { turn } of inheritedTurns(conv, thread.id)) included.add(turn.id);
     for (const turn of thread.turns) included.add(turn.id);
   }
-  const numbers = pathNumbers(conv);
-  const sections: string[] = [];
+  const cards: string[] = [];
   let turns = 0;
   for (const thread of treeOrder(conv)) {
+    // Turns the person left out of a card's context are still written: the hand-off is the record.
     const written = thread.turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => included.has(turn.id) && canBranchFrom(turn));
-    if (written.length === 0) continue;
+    // A card that starts from a summary brings its summary: it replaced the path above in that card's context.
+    const summary = thread.start?.kind === "summary" && (written.length > 0 || pick.threadIds.includes(thread.id)) ? thread.start.text.trim() : "";
+    if (written.length === 0 && summary === "") continue;
     turns += written.length;
     const place = placeLine(conv, thread, numbers);
-    const number = numbers[thread.id] ?? "?";
-    const parts = [`## ${place.heading}`];
+    const name = thread.parent === null ? `ROOT (${threadTitle(thread)})` : `branch ${place.number} (${threadTitle(thread)})`;
+    const parts = [`### From ${name}`];
     if (place.from) parts.push(place.from);
-    for (const { turn, index } of written) {
-      parts.push(`### ${number} message ${index + 1}\n\n**Question**\n\n${turn.prompt.trim()}\n\n**Answer**\n\n${turn.answer.trim()}`);
+    if (summary !== "") {
+      parts.push(
+        `This branch started from a summary of the conversation above it (from ROOT down to the message it branches from). The summary replaced those messages in its context:\n\n${summary.replace(/^/gm, "> ")}`,
+      );
     }
-    sections.push(parts.join("\n\n"));
+    for (const { turn, index } of written) {
+      parts.push(`**Question ${index + 1}**\n\n${turn.prompt.trim()}\n\n**Answer ${index + 1}**\n\n${shiftHeadings(turn.answer.trim(), 3)}`);
+    }
+    cards.push(parts.join("\n\n"));
   }
-  if (sections.length === 0 && output.kind === "none") return { kind: "refused", reason: "The selected cards have no answers yet." };
+  if (cards.length === 0 && output.kind === "none" && !decided) return { kind: "refused", reason: "The selected cards have no answers yet." };
 
-  const blocks: string[] = [];
-  const instruction = pick.instruction.trim();
-  if (instruction !== "") blocks.push(instruction);
-  blocks.push(
+  // The first question is quoted in the header unless the excerpts already hold it (ROOT's first turn).
+  const firstTurn = rootThread(conv).turns[0];
+  const first = firstTurn && !included.has(firstTurn.id) ? firstTurn.prompt.trim() : "";
+  const blocks: string[] = [
     `# Context from prompt-tree: ${conversationTitle(conv)}\n\n` +
-      "This was worked out in prompt-tree, a chat where a conversation grows as a tree of branches. " +
-      "Each section below is one card of that tree, with its questions and answers in order. " +
-      "A branch only saw the messages on its own path back to ROOT.",
-  );
-  if (output.kind === "combined") blocks.push(`## Final output\n\nThe combined document written from the parts collected in the tree.\n\n${output.text}`);
-  if (output.kind === "clips") blocks.push(`## Collected output\n\nThe parts collected from the tree, in order.\n\n${output.text}`);
-  blocks.push(...sections);
+      "This was worked out in prompt-tree, a chat that grows as a tree of branches; each branch saw only its own path back to ROOT. " +
+      "Below are the parts the user picked, each tagged with the branch it came from, then what was decided. The task is at the end." +
+      (first !== "" ? `\n\nThe conversation started from this question:\n\n${first.replace(/^/gm, "> ")}` : ""),
+  ];
+  const excerpts: string[] = [];
+  if (output.kind === "combined") excerpts.push(`### The combined document\n\n${shiftHeadings(output.text, 3)}`);
+  if (output.kind === "clips") excerpts.push(output.text);
+  excerpts.push(...cards);
+  if (excerpts.length > 0) blocks.push(`## Excerpts\n\n${excerpts.join("\n\n")}`);
+  const constraints = pick.constraints
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*]\s*/, "").trim())
+    .filter((line) => line !== "");
+  if (constraints.length > 0) blocks.push(`## Constraints\n\n${constraints.map((c) => `- ${c}`).join("\n")}`);
+  for (const section of [record.decided, record.rejected, record.open]) if (section !== "") blocks.push(section);
+  const instruction = pick.instruction.trim();
+  blocks.push(`## Task\n\n${instruction !== "" ? instruction : "No task was given. Read the context above, then ask the user what to do."}`);
   return { kind: "ready", text: `${blocks.join("\n\n")}\n`, cards: picked.length, turns };
 }
 
@@ -1199,4 +1231,338 @@ export function tableMarkdown(conv: Conversation, table: ComparisonTable): strin
     return `| ${cell(name)} | ${table.criteria.map((_, i) => cell(r.cells[i] ?? "")).join(" | ")} |`;
   });
   return [head, rule, ...rows].join("\n");
+}
+
+// ---------- decide and deliver: branch states, sources, checklist, decision record ----------
+
+// A branch's state. Threads saved before states existed have none: they are open.
+export function decisionOf(thread: Thread): BranchDecision {
+  return thread.decision ?? { kind: "open" };
+}
+
+// States belong to branches with an answer: the root is where everything starts, not an option.
+export function decisionAllowed(conv: Conversation, threadId: string): Allowed {
+  const thread = findThread(conv, threadId);
+  if (!thread) return { ok: false, reason: "Card not found" };
+  if (thread.parent === null) return { ok: false, reason: "The first card is where the options start, so it has no state" };
+  if (thread.turns.length === 0) return { ok: false, reason: "This branch has no messages yet" };
+  return { ok: true };
+}
+
+function setDecision(conv: Conversation, threadId: string, decision: BranchDecision): Conversation {
+  const thread = findThread(conv, threadId);
+  if (!thread || !decisionAllowed(conv, threadId).ok) return conv;
+  const current = decisionOf(thread);
+  if (current.kind === decision.kind && (current.kind === "open" || (decision.kind !== "open" && current.reason === decision.reason))) return conv;
+  return replaceThread(conv, decision.kind === "open" ? omitDecision(thread) : { ...thread, decision });
+}
+
+function omitDecision(thread: Thread): Thread {
+  const { decision: _dropped, ...rest } = thread;
+  return rest;
+}
+
+const REASON_MAX = 200;
+
+// A reason is one line: line breaks become spaces, and it is cut at REASON_MAX characters.
+export function cleanReason(reason: string): string {
+  return reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX);
+}
+
+// open | rejected | chosen -> chosen. A reason already typed is kept unless a new one is given.
+export function chooseBranch(conv: Conversation, threadId: string, reason?: string): Conversation {
+  const thread = findThread(conv, threadId);
+  const current = thread ? decisionOf(thread) : undefined;
+  const kept = reason ?? (current && current.kind !== "open" ? current.reason : "");
+  return setDecision(conv, threadId, { kind: "chosen", reason: cleanReason(kept) });
+}
+
+// open | chosen | rejected -> rejected. A reason already typed is kept unless a new one is given.
+export function rejectBranch(conv: Conversation, threadId: string, reason?: string): Conversation {
+  const thread = findThread(conv, threadId);
+  const current = thread ? decisionOf(thread) : undefined;
+  const kept = reason ?? (current && current.kind !== "open" ? current.reason : "");
+  return setDecision(conv, threadId, { kind: "rejected", reason: cleanReason(kept) });
+}
+
+// chosen | rejected -> open. The reason goes with the state.
+export function reopenBranch(conv: Conversation, threadId: string): Conversation {
+  return setDecision(conv, threadId, { kind: "open" });
+}
+
+// chosen -> chosen, rejected -> rejected, with a new reason. An open branch has no reason to set.
+export function setDecisionReason(conv: Conversation, threadId: string, reason: string): Conversation {
+  const thread = findThread(conv, threadId);
+  const current = thread ? decisionOf(thread) : undefined;
+  if (!current || current.kind === "open") return conv;
+  return setDecision(conv, threadId, { kind: current.kind, reason: cleanReason(reason) });
+}
+
+export function hasDecisions(conv: Conversation): boolean {
+  return conv.threads.some((t) => decisionOf(t).kind !== "open");
+}
+
+// One line of the decision record: a branch, where it sits, and why.
+// `asked` is the last question asked in the branch (for open questions).
+export type RecordItem = { threadId: string; number: string; title: string; reason: string; asked: string };
+
+// decided: chosen branches. rejected: rejected branches. open: branches still open that are an
+// open question: not on the way to a chosen branch (those are just the path to it), not inside a
+// rejected branch (ruled out with it), and with at least one answer.
+export type DecisionRecord = { decided: RecordItem[]; rejected: RecordItem[]; open: RecordItem[] };
+
+export function decisionRecord(conv: Conversation): DecisionRecord {
+  const numbers = pathNumbers(conv);
+  const order = treeOrder(conv);
+  const onWayToChosen = new Set<string>();
+  const insideRejected = new Set<string>();
+  for (const thread of order) {
+    const d = decisionOf(thread);
+    if (d.kind === "chosen") for (const t of ancestorPath(conv, thread.id).slice(0, -1)) onWayToChosen.add(t.id);
+    if (d.kind === "rejected") for (const id of subtreeIds(conv, thread.id)) if (id !== thread.id) insideRejected.add(id);
+  }
+  const item = (thread: Thread): RecordItem => {
+    const d = decisionOf(thread);
+    const last = [...thread.turns].reverse().find(canBranchFrom) ?? thread.turns.at(-1);
+    return {
+      threadId: thread.id,
+      number: numbers[thread.id] ?? "?",
+      title: threadTitle(thread),
+      reason: d.kind === "open" ? "" : d.reason,
+      asked: last ? plainPreview(last.prompt).replace(/\s+/g, " ").slice(0, 160) : "",
+    };
+  };
+  const record: DecisionRecord = { decided: [], rejected: [], open: [] };
+  for (const thread of order) {
+    if (thread.parent === null) continue;
+    const d = decisionOf(thread);
+    if (d.kind === "chosen") record.decided.push(item(thread));
+    else if (d.kind === "rejected") record.rejected.push(item(thread));
+    else if (!onWayToChosen.has(thread.id) && !insideRejected.has(thread.id) && thread.turns.some(canBranchFrom)) record.open.push(item(thread));
+  }
+  return record;
+}
+
+function recordLine(i: RecordItem, fallback: string): string {
+  const name = `Branch ${i.number}, ${i.title}`;
+  return `- **${name}.** ${i.reason !== "" ? i.reason : fallback}`;
+}
+
+// The decision record as markdown, under headings of the given level ("##" makes "## Decided" and so
+// on). "" when nothing was decided or rejected yet.
+export function decisionRecordSections(conv: Conversation, level: string): { decided: string; rejected: string; open: string } {
+  if (!hasDecisions(conv)) return { decided: "", rejected: "", open: "" };
+  const r = decisionRecord(conv);
+  return {
+    decided: r.decided.length > 0 ? `${level} Decided\n\n${r.decided.map((i) => recordLine(i, "No reason given.")).join("\n")}` : "",
+    rejected:
+      r.rejected.length > 0
+        ? `${level} Rejected options (do not bring these back)\n\n${r.rejected.map((i) => recordLine(i, "No reason given.")).join("\n")}`
+        : "",
+    open:
+      r.open.length > 0
+        ? `${level} Open questions (ask the user, do not guess)\n\n${r.open.map((i) => recordLine(i, i.asked !== "" ? `Not decided yet. Last asked: "${i.asked}"` : "Not decided yet.")).join("\n")}`
+        : "",
+  };
+}
+
+export function decisionRecordMarkdown(conv: Conversation): string {
+  const s = decisionRecordSections(conv, "###");
+  const body = [s.decided, s.rejected, s.open].filter((x) => x !== "");
+  return body.length === 0 ? "" : `## Decision record\n\n${body.join("\n\n")}`;
+}
+
+export function decisionRecordUse(conv: Conversation): DecisionRecordUse {
+  return conv.output.decisionRecord ?? "left_out";
+}
+
+// left_out <-> included.
+export function setDecisionRecordUse(conv: Conversation, use: DecisionRecordUse): Conversation {
+  return decisionRecordUse(conv) === use ? conv : { ...conv, output: { ...conv.output, decisionRecord: use } };
+}
+
+// The decision record that goes with the output: "" when left out or when nothing is decided.
+export function includedDecisionRecord(conv: Conversation): string {
+  return decisionRecordUse(conv) === "included" ? decisionRecordMarkdown(conv) : "";
+}
+
+// A fingerprint of a branch's turns. It changes when a turn is added, removed, edited, retried or
+// finishes, so a document written from the branch can tell that the branch changed since.
+export function branchVersion(thread: Thread): string {
+  const text = thread.turns.map((t) => `${t.id}\u0000${t.status}\u0000${t.prompt}\u0000${t.answer}`).join("\u0001");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${thread.turns.length}-${hash.toString(16).padStart(8, "0")}`;
+}
+
+// One numbered item sent to the model for Combine (or for the split into points): a collected
+// clip, or a ticked point. `branch` names the branch or branches it came from.
+export type Piece = { n: number; kind: "whole answer" | "excerpt" | "point"; branch: string; text: string; threadIds: string[] };
+
+export function clipPieces(conv: Conversation): Piece[] {
+  return conv.clips.map((clip, i) => {
+    const thread = findThread(conv, clip.threadId);
+    return {
+      n: i + 1,
+      kind: clip.kind === "answer" ? "whole answer" : "excerpt",
+      branch: thread ? threadTitle(thread) : "Unknown branch",
+      text: clipText(conv, clip).trim(),
+      threadIds: [clip.threadId],
+    };
+  });
+}
+
+// The ticked points of the checklist as pieces, numbered from 1 in the order shown (by topic).
+export function pointPieces(conv: Conversation, checklist: Checklist): Piece[] {
+  const ticked = checklistTopics(checklist).flatMap((g) => g.points.filter((p) => p.ticked));
+  return ticked.map((point, i) => {
+    const threadIds = [...new Set(point.pieces.flatMap((n) => checklist.refs.find((r) => r.n === n)?.threadIds ?? []))];
+    const titles = threadIds.map((id) => findThread(conv, id)).filter((t): t is Thread => t !== undefined).map(threadTitle);
+    return { n: i + 1, kind: "point", branch: titles.join(" and ") || "Unknown branch", text: `**${point.topic}:** ${point.text}`, threadIds };
+  });
+}
+
+export function piecesBody(pieces: Piece[]): string {
+  return pieces.map((p) => `### Piece ${p.n} (${p.kind}, from the branch "${p.branch}")\n\n${p.text}`).join("\n\n");
+}
+
+export function pieceRefs(pieces: Piece[]): SourceRef[] {
+  return pieces.map((p) => ({ n: p.n, threadIds: p.threadIds }));
+}
+
+// any -> waiting, like startOutput, and records what the document is written from: the numbered
+// items and the version of every branch they came from.
+export function startOutputFrom(conv: Conversation, model: string | null, refs: SourceRef[]): Conversation {
+  const ids = [...new Set(refs.flatMap((r) => r.threadIds))];
+  const versions = ids.map((id) => findThread(conv, id)).filter((t): t is Thread => t !== undefined).map((t) => ({ threadId: t.id, version: branchVersion(t) }));
+  const started = startOutput(conv, model);
+  return { ...started, output: { ...started.output, sources: { refs, versions } } };
+}
+
+// The marker the model ends each part of the document with: <!-- sources: 1, 3 -->.
+const SOURCE_MARKER = /<!--\s*sources?\s*:?\s*([^>]*?)\s*-->/gi;
+
+// One part of the combined document and the numbers of the items it says it used ([] when it has none).
+export type DocumentPart = { text: string; refs: number[] };
+
+// The document split at its source markers. A marker that is still arriving (while the document
+// streams) is left out, so it never flashes as text.
+export function documentParts(text: string): DocumentPart[] {
+  const source = text.replace(/<!--(?![\s\S]*-->)[\s\S]*$/, "");
+  const parts: DocumentPart[] = [];
+  let last = 0;
+  for (const m of source.matchAll(SOURCE_MARKER)) {
+    const body = source.slice(last, m.index).trim();
+    const refs = [...(m[1] ?? "").matchAll(/\d+/g)].map((x) => Number(x[0]));
+    if (body !== "") parts.push({ text: body, refs });
+    else if (parts.length > 0) parts[parts.length - 1] = { ...parts.at(-1)!, refs: [...new Set([...parts.at(-1)!.refs, ...refs])] };
+    last = m.index + m[0].length;
+  }
+  const rest = source.slice(last).trim();
+  if (rest !== "") parts.push({ text: rest, refs: [] });
+  return parts;
+}
+
+// The document without its source markers (for copying, downloading and printing).
+export function cleanDocument(text: string): string {
+  return documentParts(text).map((p) => p.text).join("\n\n");
+}
+
+// The branches a part came from, in tree order, that still exist.
+export function partThreads(conv: Conversation, part: DocumentPart): Thread[] {
+  const refs = conv.output.sources?.refs ?? [];
+  const ids = new Set(part.refs.flatMap((n) => refs.find((r) => r.n === n)?.threadIds ?? []));
+  return treeOrder(conv).filter((t) => ids.has(t.id));
+}
+
+// The source branches that changed (or were deleted) after the document was written.
+export function changedSources(conv: Conversation): Set<string> {
+  const changed = new Set<string>();
+  for (const { threadId, version } of conv.output.sources?.versions ?? []) {
+    const thread = findThread(conv, threadId);
+    if (!thread || branchVersion(thread) !== version) changed.add(threadId);
+  }
+  return changed;
+}
+
+// Whether a part may be out of date: one of the branches it came from changed after writing.
+export function partChanged(conv: Conversation, part: DocumentPart, changed: Set<string>): boolean {
+  const refs = conv.output.sources?.refs ?? [];
+  return part.refs.some((n) => (refs.find((r) => r.n === n)?.threadIds ?? []).some((id) => changed.has(id)));
+}
+
+// Markdown headings moved `by` levels down (at most to level 6), outside code blocks, so a text
+// nests under the heading it is written below.
+export function shiftHeadings(text: string, by: number): string {
+  let fence: string | null = null;
+  return text
+    .split("\n")
+    .map((line) => {
+      const f = /^\s{0,3}(```|~~~)/.exec(line);
+      if (f) fence = fence === null ? f[1]! : fence === f[1] ? null : fence;
+      if (fence !== null || f) return line;
+      return line.replace(/^(#{1,6})(?=\s)/, (h) => "#".repeat(Math.min(6, h.length + by)));
+    })
+    .join("\n");
+}
+
+// The document with each part followed by the branches it came from, for a coding agent.
+export function taggedDocument(conv: Conversation): string {
+  const numbers = pathNumbers(conv);
+  return documentParts(conv.output.text)
+    .map((part) => {
+      const from = partThreads(conv, part).map((t) => `branch ${numbers[t.id] ?? "?"} (${threadTitle(t)})`);
+      return from.length > 0 ? `${part.text}\n\n_From ${from.join(", ")}._` : part.text;
+    })
+    .join("\n\n");
+}
+
+// ---------- checklist combine ----------
+
+export function checklistOf(conv: Conversation): Checklist | null {
+  return conv.checklist ?? null;
+}
+
+// none | any -> a new checklist of points split from the current clips.
+export function setChecklist(conv: Conversation, refs: SourceRef[], points: Omit<ChecklistPoint, "id" | "ticked">[], model: string | null): Conversation {
+  const checklist: Checklist = { clipIds: conv.clips.map((c) => c.id), refs, points: points.map((p) => ({ ...p, id: newId(), ticked: true })), model };
+  return { ...conv, checklist };
+}
+
+// A point is ticked or unticked.
+export function togglePoint(conv: Conversation, pointId: string): Conversation {
+  const c = checklistOf(conv);
+  if (!c || !c.points.some((p) => p.id === pointId)) return conv;
+  return { ...conv, checklist: { ...c, points: c.points.map((p) => (p.id === pointId ? { ...p, ticked: !p.ticked } : p)) } };
+}
+
+// Every point of one topic (or of all topics, topic null) ticked or unticked.
+export function tickPoints(conv: Conversation, topic: string | null, ticked: boolean): Conversation {
+  const c = checklistOf(conv);
+  if (!c) return conv;
+  return { ...conv, checklist: { ...c, points: c.points.map((p) => (topic === null || p.topic === topic ? { ...p, ticked } : p)) } };
+}
+
+// any checklist -> none.
+export function discardChecklist(conv: Conversation): Conversation {
+  return conv.checklist ? { ...conv, checklist: null } : conv;
+}
+
+// The points grouped by topic, topics in the order they first appear.
+export function checklistTopics(checklist: Checklist): { topic: string; points: ChecklistPoint[] }[] {
+  const groups: { topic: string; points: ChecklistPoint[] }[] = [];
+  for (const point of checklist.points) {
+    const group = groups.find((g) => g.topic === point.topic);
+    if (group) group.points.push(point);
+    else groups.push({ topic: point.topic, points: [point] });
+  }
+  return groups;
+}
+
+// The collection changed after the split (a clip added, removed or moved): the points may not match it.
+export function checklistOutdated(conv: Conversation, checklist: Checklist): boolean {
+  return checklist.clipIds.join(",") !== conv.clips.map((c) => c.id).join(",");
 }

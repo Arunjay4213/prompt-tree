@@ -14,6 +14,8 @@ import {
   selectHandoff,
   selectOpenConversation,
   sendHandoff,
+  setHandoffCardTurns,
+  setHandoffConstraints,
   setHandoffDirectory,
   setHandoffInstruction,
   setIncludeOutput,
@@ -157,17 +159,32 @@ function Compose({
     <>
       <Dialog.Title className="text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">Send to coding agent</Dialog.Title>
       <Dialog.Description className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">
-        {plural(cards, "card")} with the questions and answers on their path from the first question
-        {pick.includeOutput && output.kind !== "none" ? ", and the output first." : "."}
+        {pick.includeOutput && output.kind !== "none" ? "The output and " : ""}
+        {plural(cards, "picked card")}
+        {pick.cardTurns === "path" ? " with the messages on their path from the first question" : " with only their own messages"}, each tagged with its branch, then your constraints
+        {tree.hasDecisions(conv) ? ", the decisions, rejected options and open questions" : ""}, and the task last.
       </Dialog.Description>
 
       <section className="mt-5">
-        <Label>Instruction</Label>
+        <Label>Task</Label>
         <AutoTextarea
           value={pick.instruction}
           onChange={setHandoffInstruction}
-          label="Instruction for the agent"
+          label="Task for the agent"
+          testId="handoff-instruction"
           placeholder="Optional: what should the agent do? For example: Implement option B in this repo."
+        />
+      </section>
+
+      <section className="mt-4">
+        <Label>Constraints</Label>
+        <AutoTextarea
+          value={pick.constraints}
+          onChange={setHandoffConstraints}
+          label="Constraints for the agent, one per line"
+          testId="handoff-constraints"
+          rows={1}
+          placeholder="Optional, one per line. For example: No new dependencies."
         />
       </section>
 
@@ -184,9 +201,14 @@ function Compose({
         >
           {text}
         </pre>
-        <CheckRow className="mt-2" checked={pick.includeOutput} onChange={setIncludeOutput} disabledReason={reason}>
-          {label}
-        </CheckRow>
+        <div className="mt-2 flex flex-wrap gap-x-4">
+          <CheckRow checked={pick.includeOutput} onChange={setIncludeOutput} disabledReason={reason}>
+            {label}
+          </CheckRow>
+          <CheckRow checked={pick.cardTurns === "own"} onChange={(on) => setHandoffCardTurns(on ? "own" : "path")} data-testid="handoff-own-only">
+            Only the picked cards' own messages
+          </CheckRow>
+        </div>
       </section>
 
       <section className="mt-5">
@@ -334,7 +356,21 @@ function DirectoryField({ directory }: { directory: string }) {
   );
 }
 
-function AutoTextarea({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
+function AutoTextarea({
+  value,
+  onChange,
+  label,
+  placeholder,
+  testId,
+  rows = 2,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  placeholder: string;
+  testId: string;
+  rows?: number;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -347,13 +383,13 @@ function AutoTextarea({ value, onChange, label, placeholder }: { value: string; 
     <div className="mt-2 rounded-cell border border-line transition-colors focus-within:border-fg">
       <textarea
         ref={ref}
-        data-testid="handoff-instruction"
+        data-testid={testId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        rows={2}
+        rows={rows}
         aria-label={label}
         placeholder={placeholder}
-        className="block min-h-[64px] w-full resize-none bg-transparent px-3 py-2.5 text-[15px] leading-[1.5] text-fg outline-none placeholder:text-muted"
+        className={`block ${rows === 1 ? "min-h-[46px]" : "min-h-[64px]"} w-full resize-none bg-transparent px-3 py-2.5 text-[15px] leading-[1.5] text-fg outline-none placeholder:text-muted`}
       />
     </div>
   );
