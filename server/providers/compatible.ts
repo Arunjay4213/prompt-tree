@@ -4,7 +4,8 @@
 // COMPATIBLE_NAME is the label shown in the interface.
 
 import OpenAI, { APIConnectionError, APIError, AuthenticationError, RateLimitError } from "openai";
-import { nameList, type AnswerEnd, type OnText, type Provider, type ProviderRequest } from "./common";
+import type { Usage } from "../../shared/api";
+import { nameList, type AnswerEnd, type OnText, type Provider, type ProviderRequest, type TerminalEvent } from "./common";
 
 const BASE_URL = process.env.COMPATIBLE_BASE_URL ?? "";
 const LABEL = process.env.COMPATIBLE_NAME || "Compatible";
@@ -16,27 +17,36 @@ async function complete(modelName: string, request: ProviderRequest, onText: OnT
   client ??= new OpenAI({ baseURL: BASE_URL, apiKey: process.env.COMPATIBLE_API_KEY || "no-key" });
   const system = request.system === undefined ? [] : [{ role: "system" as const, content: request.system }];
   try {
+    // include_usage asks for one more chunk after the finish reason, with no choices and the token
+    // usage. Endpoints that do not support it send no such chunk, and the answer has no usage.
     const stream = await client.chat.completions.create(
-      { model: modelName, messages: [...system, ...request.messages], stream: true },
+      { model: modelName, messages: [...system, ...request.messages], stream: true, stream_options: { include_usage: true } },
       { signal },
     );
+    let end: TerminalEvent | null = null;
+    let usage: Usage | undefined;
     for await (const chunk of stream) {
+      if (chunk.usage) usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens, costUsd: null };
       const choice = chunk.choices[0];
-      if (choice === undefined) continue;
+      if (choice === undefined || end !== null) continue;
       if (choice.delta.content) await onText(choice.delta.content);
       switch (choice.finish_reason) {
         case null:
+        case undefined:
           break;
         case "stop":
-          return { type: "done", outcome: "complete" };
+          end = { type: "done", outcome: "complete" };
+          break;
         case "length":
-          return { type: "done", outcome: "cut_off" };
+          end = { type: "done", outcome: "cut_off" };
+          break;
         case "content_filter":
           return { type: "error", message: `${LABEL} stopped the answer with its content filter.` };
         default:
           return { type: "error", message: `The answer stopped early (reason: ${choice.finish_reason}).` };
       }
     }
+    if (end !== null) return end.type === "done" ? { ...end, usage } : end;
     if (signal.aborted) return { type: "disconnected" };
     return { type: "error", message: `The ${LABEL} stream ended early, without a finish reason.` };
   } catch (err) {

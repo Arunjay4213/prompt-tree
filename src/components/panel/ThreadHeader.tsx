@@ -1,4 +1,4 @@
-import { GitBranchPlus } from "lucide-react";
+import { Columns3, GitBranchPlus } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Conversation, Thread } from "../../../shared/api";
@@ -9,9 +9,11 @@ import {
   renameThread,
   selectOpenConversation,
   toggleBranchesView,
+  startCompare,
   toggleCardView,
   useStore,
 } from "../../store";
+import { dollars, shortTokens } from "../../compare";
 import { plural } from "../../text";
 import * as tree from "../../tree";
 import { MenuItem, MoreMenu } from "../Menu";
@@ -28,6 +30,14 @@ type HeaderFacts = {
   hasBranches: boolean;
   merge: string | null; // null: allowed; otherwise why not
   below: number; // cards below this one
+  compareTurn: string | null; // the turn this branch and its siblings leave from, when they can be compared
+  compareCount: number;
+  // What this card's own answers used (tree.cardUsage), flattened so the facts compare shallowly.
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number | null;
+  usageCounted: number;
+  usageAnswers: number;
 };
 
 function headerFacts(conv: Conversation, thread: Thread): HeaderFacts {
@@ -41,6 +51,21 @@ function headerFacts(conv: Conversation, thread: Thread): HeaderFacts {
     hasBranches: tree.childThreads(conv, thread.id).length > 0,
     merge: merge.ok ? null : merge.reason,
     below: tree.subtreeIds(conv, thread.id).size - 1,
+    ...compareFacts(conv, thread),
+  };
+}
+
+function compareFacts(conv: Conversation, thread: Thread) {
+  const compareTurn = tree.compareTurnOf(conv, thread.id);
+  const usage = tree.cardUsage(thread);
+  return {
+    compareTurn,
+    compareCount: compareTurn ? tree.comparableSiblings(conv, compareTurn).length : 0,
+    tokensIn: usage.inputTokens,
+    tokensOut: usage.outputTokens,
+    costUsd: usage.costUsd,
+    usageCounted: usage.counted,
+    usageAnswers: usage.answers,
   };
 }
 
@@ -77,19 +102,32 @@ export const ThreadHeader = memo(function ThreadHeader({
           ) : (
             <GenerationPicker generations={generations} inView={inView} onChoose={onChoose} />
           )}
+          <CardTokens facts={facts} />
         </div>
         <TitleRow key={threadId} threadId={threadId} facts={facts} />
         {!facts.isRoot && (
-          <Button
-            size="sm"
-            icon={GitBranchPlus}
-            data-testid="sibling-branch"
-            tip="Starts another empty card from the same message this one came from."
-            className="mt-3"
-            onClick={() => branchFromSameMessage(threadId)}
-          >
-            Another branch from the same message
-          </Button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              icon={GitBranchPlus}
+              data-testid="sibling-branch"
+              tip="Starts another empty card from the same message this one came from."
+              onClick={() => branchFromSameMessage(threadId)}
+            >
+              Another branch from the same message
+            </Button>
+            {facts.compareTurn !== null && (
+              <Button
+                size="sm"
+                icon={Columns3}
+                data-testid="header-compare"
+                tip="Shows this card's answer next to its sibling cards' answers, with what they share and what is unique to each marked."
+                onClick={() => startCompare(facts.compareTurn!)}
+              >
+                Compare <span className="num">{facts.compareCount}</span>
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </header>
@@ -220,5 +258,21 @@ function TitleRow({ threadId, facts }: { threadId: string; facts: HeaderFacts })
         onConfirm={() => deleteThread(threadId)}
       />
     </div>
+  );
+}
+
+// What the card's own answers used, summed, as a quiet label at the right of the header's first row.
+// Shown only when the provider reported usage for at least one answer.
+function CardTokens({ facts }: { facts: HeaderFacts }) {
+  if (facts.usageCounted === 0) return null;
+  const total = facts.tokensIn + facts.tokensOut;
+  const partial = facts.usageCounted < facts.usageAnswers ? ` The provider reported usage for ${facts.usageCounted} of ${facts.usageAnswers} answers.` : "";
+  const cost = facts.costUsd !== null ? ` Cost reported by the provider: ${dollars(facts.costUsd)}.` : " No price is known for this model, so no cost is shown.";
+  return (
+    <Tip content={`This card's answers: ${facts.tokensIn.toLocaleString("en-US")} tokens in, ${facts.tokensOut.toLocaleString("en-US")} out.${partial}${cost}`}>
+      <span tabIndex={0} data-testid="card-tokens" className="label-sm num ml-auto shrink-0 pl-3 text-muted outline-none">
+        {shortTokens(total)} tokens{facts.costUsd !== null ? ` · ${dollars(facts.costUsd)}` : ""}
+      </span>
+    </Tip>
   );
 }

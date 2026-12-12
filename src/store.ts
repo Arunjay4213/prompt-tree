@@ -4,8 +4,9 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread } from "../shared/api";
+import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread, Usage } from "../shared/api";
 import * as api from "./api";
+import * as compare from "./compare";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
 import * as tree from "./tree";
 
@@ -27,9 +28,11 @@ const SAVED: SaveState = { kind: "saved" };
 const SAVING: SaveState = { kind: "saving" };
 const FAILED: SaveState = { kind: "failed" };
 export type PanelTab = "thread" | "output";
-// none:   the server offers no model (health not loaded yet, no provider set up, or unreachable).
-// chosen: the model the next message, retry fallback and Combine use.
-export type ModelChoice = { kind: "none" } | { kind: "chosen"; id: string };
+// none:    the server offers no model (health not loaded yet, no provider set up, or unreachable).
+// chosen:  the model the next message, retry fallback and Combine use.
+// several: two or more models ticked; the next message goes to each of them, one new branch per
+//          model. ids[0] is the one that retry fallback, titles, Combine and Ask each use.
+export type ModelChoice = { kind: "none" } | { kind: "chosen"; id: string } | { kind: "several"; ids: string[] };
 // "Ask each" on a thread while its rewrite request runs: where the branches will go, and for which options.
 export type SplitState = { kind: "splitting"; conversationId: string; turnId: string; options: string[] };
 // The first-use tip: dismissed for good, or waiting under the first answer of the first conversation
@@ -404,16 +407,17 @@ type StreamTarget =
   | { kind: "turn"; conversationId: string; turnId: string }
   | { kind: "output"; conversationId: string }
   | { kind: "title"; conversationId: string; threadId: string }
-  | { kind: "rewrite"; conversationId: string; threadId: string };
-type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" }>;
+  | { kind: "rewrite"; conversationId: string; threadId: string }
+  | { kind: "table"; conversationId: string; turnId: string };
+type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" } | { kind: "table" }>;
 type StreamEnd =
-  | { kind: "complete" }
-  | { kind: "truncated" }
+  | { kind: "complete"; usage?: Usage }
+  | { kind: "truncated"; usage?: Usage }
   | { kind: "failed"; reason: string }
   | { kind: "stopped" }
   | { kind: "interrupted" }; // the stream ended without a final event
 
-// Key: the turn id, "output:<conversation id>", "title:<thread id>", or "rewrite:<thread id>".
+// Key: the turn id, "output:<conversation id>", "title:<thread id>", "rewrite:<thread id>", or "table:<turn id>".
 const streams = new Map<string, { target: StreamTarget; controller: AbortController }>();
 const pendingText = new Map<string, { target: ShownTarget; text: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -428,6 +432,8 @@ function streamKey(target: StreamTarget): string {
       return `title:${target.threadId}`;
     case "rewrite":
       return `rewrite:${target.threadId}`;
+    case "table":
+      return `table:${target.turnId}`;
   }
 }
 
@@ -472,7 +478,7 @@ async function runStream(
   try {
     await api.streamComplete({ ...request, model }, controller.signal, (event: StreamEvent) => {
       if (event.type === "text") onText(event.text);
-      else if (event.type === "done") end = event.outcome === "cut_off" ? { kind: "truncated" } : { kind: "complete" };
+      else if (event.type === "done") end = event.outcome === "cut_off" ? { kind: "truncated", usage: event.usage } : { kind: "complete", usage: event.usage };
       else end = { kind: "failed", reason: event.message };
     });
   } catch (err) {
@@ -503,9 +509,9 @@ async function startTurnStream(conversationId: string, turnId: string) {
       (c) => {
         switch (end.kind) {
           case "complete":
-            return tree.completeTurn(c, turnId);
+            return tree.completeTurn(tree.recordUsage(c, turnId, end.usage), turnId);
           case "truncated":
-            return tree.truncateTurn(c, turnId);
+            return tree.truncateTurn(tree.recordUsage(c, turnId, end.usage), turnId);
           case "failed":
             return tree.failTurn(c, turnId, end.reason);
           case "stopped":
@@ -562,10 +568,16 @@ const NO_MODEL_REASON = "No model is available. Set a provider key in .env (see 
 // health arrives, so a model that disappeared from the server is never used.
 function settleModelChoice() {
   const models = selectModels(get());
-  const stored = readPref(PREF_MODEL);
+  // The stored choice is one id, or several ids joined by newlines (models ticked together).
+  const ticked = (readPref(PREF_MODEL) ?? "").split("\n").filter((id) => models.some((m) => m.id === id));
+  if (ticked.length >= 2) {
+    set({ modelChoice: { kind: "several", ids: ticked } });
+    return;
+  }
+  const stored = ticked[0] ?? null;
   const health = get().health;
   const fallback = health.kind === "ready" ? health.health.defaultModel : null;
-  const id = models.some((m) => m.id === stored) ? stored : fallback !== null && models.some((m) => m.id === fallback) ? fallback : (models[0]?.id ?? null);
+  const id = stored !== null ? stored : fallback !== null && models.some((m) => m.id === fallback) ? fallback : (models[0]?.id ?? null);
   set({ modelChoice: id === null ? { kind: "none" } : { kind: "chosen", id } });
 }
 
@@ -578,7 +590,7 @@ export function chooseModel(id: string) {
 // The model id the next request uses, or null when none is available.
 function chosenModel(): string | null {
   const choice = get().modelChoice;
-  return choice.kind === "chosen" ? choice.id : null;
+  return choice.kind === "chosen" ? choice.id : choice.kind === "several" ? choice.ids[0]! : null;
 }
 
 // Resolves once health has arrived or failed, and the model choice is settled.
@@ -1214,18 +1226,10 @@ function finishSplit(threadId: string, split: SplitState, prompts: string[], mod
   const conv = get().conversations[split.conversationId];
   const thread = conv ? tree.findThread(conv, threadId) : undefined;
   if (!conv || !thread || !thread.turns.some((t) => t.id === split.turnId)) return;
-  const options = split.options.map((title, i) => ({ title, prompt: prompts[i] ?? title }));
-  const result = tree.createOptionBranches(conv, threadId, split.turnId, options, model, Date.now());
-  writeConversation(conv.id, () => result.conv, "now");
+  const options = split.options.map((title, i) => ({ title, prompt: prompts[i] ?? title, model }));
   set((s) => ({ drafts: { ...s.drafts, [threadId]: "" } }));
   storeDraftsSoon(conv.id);
-  const first = result.threadIds[0];
-  if (first && get().openId === conv.id) {
-    selectThread(first);
-    set({ tab: "thread" });
-    requestView(first, "reveal");
-  }
-  for (const turnId of result.turnIds) void startTurnStream(conv.id, turnId);
+  fanOut(conv.id, (c) => c, threadId, split.turnId, options);
 }
 
 export function dismissTip() {
@@ -1557,4 +1561,255 @@ export async function sendHandoff(target: HandoffTarget, options: { addToGitigno
   // The person may have closed the dialog or left the conversation meanwhile.
   const now = get().handoff;
   if (now.kind === "sending" && now.conversationId === conversationId) set({ handoff: next });
+}
+
+// ---------- many models and comparing ----------
+
+// Ticks or unticks one model in the picker, keeping the others. Unticking down to one model goes
+// back to "chosen"; the last ticked model cannot be unticked.
+export function toggleModelTicked(id: string) {
+  const models = selectModels(get());
+  const choice = get().modelChoice;
+  if (!models.some((m) => m.id === id) || choice.kind === "none") return;
+  const ticked = choice.kind === "chosen" ? [choice.id] : choice.ids;
+  const next = ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id];
+  if (next.length === 0) return;
+  // Kept in the server's model order, so the new cards come in the same order every time.
+  const ordered = models.map((m) => m.id).filter((m) => next.includes(m));
+  set({ modelChoice: ordered.length === 1 ? { kind: "chosen", id: ordered[0]! } : { kind: "several", ids: ordered } });
+  writePref(PREF_MODEL, ordered.join("\n"));
+}
+
+// Branches made at once, all from one turn, each with its first turn: Ask each (one per option) and
+// a message sent to several models (one per model). `change` is applied first (sending from an empty
+// branch removes that branch). The first new branch is selected when its conversation is open.
+function fanOut(
+  conversationId: string,
+  change: (conv: Conversation) => Conversation,
+  threadId: string,
+  turnId: string,
+  items: { title: string; prompt: string; model: string | null }[],
+) {
+  const conv = get().conversations[conversationId];
+  if (!conv) return;
+  const result = tree.createOptionBranches(change(conv), threadId, turnId, items, Date.now());
+  writeConversation(conversationId, () => result.conv, "now");
+  const first = result.threadIds[0];
+  if (first && get().openId === conversationId) {
+    selectThread(first);
+    set({ tab: "thread" });
+    requestView(first, "reveal");
+  }
+  for (const id of result.turnIds) void startTurnStream(conversationId, id);
+}
+
+// The title of a card made for a model: its name, with the provider when two ticked models share a name.
+function modelCardTitle(id: string, ids: string[]): string {
+  const models = selectModels(get());
+  const model = models.find((m) => m.id === id);
+  const name = model?.name ?? id;
+  const twin = ids.some((other) => other !== id && models.find((m) => m.id === other)?.name === name);
+  return twin && model ? `${model.providerName} ${name}` : name;
+}
+
+// "Send to N models": one new branch per ticked model, each answering the same message at once.
+// From a card with answers they leave from its last turn. From an empty branch they leave from the
+// turn that branch leaves from, and replace it (an option title it had is kept in front).
+export function sendToModels(threadId: string, prompt: string) {
+  const conv = openConversationNow();
+  const choice = get().modelChoice;
+  const thread = conv ? tree.findThread(conv, threadId) : undefined;
+  if (!conv || !thread || choice.kind !== "several") return;
+  const last = thread.turns.at(-1);
+  let from: { threadId: string; turnId: string };
+  let change = (c: Conversation) => c;
+  let prefix = "";
+  if (last) {
+    if (!tree.canBranchFrom(last) || tree.threadInFlight(thread)) return;
+    from = { threadId, turnId: last.id };
+  } else if (thread.parent) {
+    from = thread.parent;
+    change = (c) => tree.deleteThread(c, threadId);
+    prefix = thread.titleSource === "user" ? `${tree.threadTitle(thread)} · ` : "";
+  } else return;
+  const items = choice.ids.map((id) => ({ title: prefix + modelCardTitle(id, choice.ids), prompt, model: id }));
+  setDraft(threadId, "");
+  if (!last) dropDrafts([threadId]);
+  fanOut(conv.id, change, from.threadId, from.turnId, items);
+}
+
+// The comparison table being made, inside the compare view.
+// idle:       nothing running; the saved table is shown when there is one.
+// editing:    the person edits the criteria (columns); `note` explains a suggestion that did not work.
+// suggesting: the model is asked for criteria.
+// filling:    the model fills the table for `criteria`.
+// failed:     filling failed; the criteria are kept for another try.
+export type TableFlow =
+  | { kind: "idle" }
+  | { kind: "editing"; criteria: string[]; note: string | null }
+  | { kind: "suggesting"; criteria: string[] }
+  | { kind: "filling"; criteria: string[] }
+  | { kind: "failed"; criteria: string[]; reason: string };
+// What the compare view shows: the answers side by side, or the table.
+export type CompareView = "answers" | "table";
+// closed: no compare view. open: the siblings that leave from `turnId` are compared; `shown` is the
+// answer shown on a phone, where the answers take turns.
+export type CompareState =
+  | { kind: "closed" }
+  | { kind: "open"; conversationId: string; turnId: string; view: CompareView; shown: number; flow: TableFlow };
+const COMPARE_CLOSED: CompareState = { kind: "closed" };
+
+export const useCompare = create<{ compare: CompareState }>(() => ({ compare: COMPARE_CLOSED }));
+const setCompare = (compare: CompareState) => useCompare.setState({ compare });
+
+// The compare view of the open conversation, or closed.
+function openCompare(): Extract<CompareState, { kind: "open" }> | null {
+  const c = useCompare.getState().compare;
+  return c.kind === "open" && c.conversationId === get().openId ? c : null;
+}
+
+// closed -> open, on the siblings that leave from a turn (at least two with an answer).
+export function startCompare(turnId: string) {
+  const conv = openConversationNow();
+  if (!conv || tree.comparableSiblings(conv, turnId).length < 2) return;
+  const selected = get().selectedThreadId;
+  const index = tree.comparableSiblings(conv, turnId).findIndex((t) => t.id === selected);
+  setCompare({ kind: "open", conversationId: conv.id, turnId, view: "answers", shown: Math.max(0, index), flow: { kind: "idle" } });
+}
+
+// open -> closed. A table request that is running keeps running and saves its table.
+export function closeCompare() {
+  setCompare(COMPARE_CLOSED);
+}
+
+// The Table view with no table yet opens on the criteria, so the first step is in view at once.
+export function showCompareView(view: CompareView) {
+  const c = openCompare();
+  const conv = openConversationNow();
+  if (!c || !conv) return;
+  const first = view === "table" && c.flow.kind === "idle" && !tree.comparisonTable(conv, c.turnId);
+  setCompare({ ...c, view, flow: first ? { kind: "editing", criteria: [""], note: null } : c.flow });
+}
+
+// On a phone: which answer is shown.
+export function showCompareAnswer(index: number) {
+  const c = openCompare();
+  if (c) setCompare({ ...c, shown: index });
+}
+
+// "Continue from this one": the compare view closes and that card is selected, composer focused.
+export function continueFromCompared(threadId: string) {
+  closeCompare();
+  goToThread(threadId);
+  if (layoutFor(window.innerWidth) === "compact") setCompactView("panel");
+  focusComposer();
+}
+
+// "Open card" from a table cell: the view closes and the card is selected and shown.
+export function openComparedCard(threadId: string) {
+  closeCompare();
+  openCardFromCanvas(threadId);
+}
+
+function setFlow(flow: TableFlow) {
+  const c = openCompare();
+  if (c) setCompare({ ...c, flow });
+}
+
+// idle | failed -> editing: from the saved table's criteria, or empty for a first table.
+export function editTableCriteria() {
+  const c = openCompare();
+  const conv = openConversationNow();
+  if (!c || !conv) return;
+  const criteria = c.flow.kind === "failed" ? c.flow.criteria : (tree.comparisonTable(conv, c.turnId)?.criteria ?? []);
+  setFlow({ kind: "editing", criteria: criteria.length > 0 ? criteria : [""], note: null });
+}
+
+// editing -> editing: the person changed the criteria.
+export function setTableCriteria(criteria: string[]) {
+  const c = openCompare();
+  if (c?.flow.kind === "editing") setFlow({ ...c.flow, criteria });
+}
+
+// editing -> idle: back to the table (or the empty state) without running anything.
+export function cancelTableEdit() {
+  setFlow({ kind: "idle" });
+}
+
+// The request a table step sends, exactly as previewed.
+export function tableRequest(conv: Conversation, turnId: string, step: "criteria" | "fill", criteria: string[]) {
+  const options = compare.tableOptions(conv, turnId);
+  const question = compare.tableQuestion(conv, turnId);
+  const content = step === "criteria" ? compare.criteriaMessage(question, options) : compare.tableMessage(question, options, compare.cleanCriteria(criteria));
+  return { system: step === "criteria" ? compare.CRITERIA_SYSTEM : compare.TABLE_SYSTEM, messages: [{ role: "user" as const, content }], options };
+}
+
+// editing -> suggesting -> editing with the model's criteria (or the old ones and a note on failure).
+export async function suggestCriteria() {
+  const c = openCompare();
+  const conv = openConversationNow();
+  if (!c || !conv || c.flow.kind !== "editing") return;
+  const before = c.flow.criteria;
+  setFlow({ kind: "suggesting", criteria: before });
+  const model = await chosenModelWhenReady();
+  const { system, messages } = tableRequest(conv, c.turnId, "criteria", before);
+  let reply = "";
+  const target: StreamTarget = { kind: "table", conversationId: conv.id, turnId: c.turnId };
+  void runStream(target, { system, messages, model }, (text) => (reply += text), (end) => {
+    const now = openCompare();
+    if (!now || now.turnId !== c.turnId || now.flow.kind !== "suggesting") return;
+    const criteria = end.kind === "complete" ? compare.parseCriteria(reply) : null;
+    if (criteria) setFlow({ kind: "editing", criteria, note: null });
+    else if (end.kind === "stopped") setFlow({ kind: "editing", criteria: before, note: null });
+    else {
+      const why = end.kind === "failed" ? end.reason : "The model's reply was not a list of criteria.";
+      setFlow({ kind: "editing", criteria: before, note: `No criteria were suggested. ${why} Type your own, or try again.` });
+    }
+  });
+}
+
+// editing -> filling -> idle (the table is saved) | failed.
+export async function fillTable() {
+  const c = openCompare();
+  const conv = openConversationNow();
+  if (!c || !conv || c.flow.kind !== "editing") return;
+  const criteria = compare.cleanCriteria(c.flow.criteria);
+  if (criteria.length === 0) return;
+  const { conversationId, turnId } = c;
+  setFlow({ kind: "filling", criteria });
+  const model = await chosenModelWhenReady();
+  const { system, messages, options } = tableRequest(conv, turnId, "fill", criteria);
+  let reply = "";
+  const target: StreamTarget = { kind: "table", conversationId, turnId };
+  void runStream(target, { system, messages, model }, (text) => (reply += text), (end) => {
+    const cells = end.kind === "complete" ? compare.parseTable(reply, options.length, criteria.length) : null;
+    if (cells) {
+      const table = { id: tree.newId(), turnId, criteria, rows: options.map((o, i) => ({ threadId: o.threadId, cells: cells[i]! })), model, createdAt: Date.now() };
+      writeConversation(conversationId, (cv) => tree.setComparisonTable(cv, table), "now");
+    }
+    const now = openCompare();
+    if (!now || now.turnId !== turnId || now.flow.kind !== "filling") return;
+    if (cells) setFlow({ kind: "idle" });
+    else if (end.kind === "stopped") setFlow({ kind: "editing", criteria, note: null });
+    else {
+      const why = end.kind === "failed" ? end.reason : end.kind === "truncated" ? "The reply was cut off." : "The model's reply was not a table with one row per option.";
+      setFlow({ kind: "failed", criteria, reason: why });
+    }
+  });
+}
+
+// suggesting | filling -> editing: the running table request is stopped.
+export function stopTableRequest() {
+  const c = openCompare();
+  if (c) streams.get(`table:${c.turnId}`)?.controller.abort();
+}
+
+// The table goes into the output as one excerpt of the turn the options leave from.
+export function addTableToOutput(): "added" | "duplicate" {
+  const c = openCompare();
+  const conv = openConversationNow();
+  const table = c && conv ? tree.comparisonTable(conv, c.turnId) : undefined;
+  const found = c && conv ? tree.findTurn(conv, c.turnId) : undefined;
+  if (!conv || !table || !found) return "duplicate";
+  return addExcerptClip(found.thread.id, found.turn.id, tree.tableMarkdown(conv, table));
 }

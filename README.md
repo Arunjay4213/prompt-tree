@@ -162,6 +162,27 @@ The model picker sits next to the composer buttons.
 The choice applies to the next message, so different branches can use different models.
 Each answer shows which model wrote it.
 
+### Several models at once, and comparing
+
+- In the composer's model picker, tick the box of more than one model.
+  The send button becomes **Send to 2** (or 3, ...): one new card per model, all from the same point, all answering the same message at once, each titled with its model.
+  Continue from any of them as from any card; untick the extra models to go back to one.
+  The first question of a new conversation always goes to one model, because the cards need an answer to branch from.
+- **Compare** appears under an answer that has two or more branches with answers (made by Ask each, by several models, or by hand), and at the top of each of those branches.
+  It shows their first answers side by side, scrolling together; on a phone they take turns with tabs.
+  Text only one answer says sits on a shaded band, text another answer also says is quieter.
+  The marking is plain text comparison in the browser, with no model call.
+  When the answers share almost nothing, or nearly everything, nothing is marked and the view says so.
+  Each answer has **Continue from this one** and **Add to output**.
+- **Table**, in the compare view, asks the model to fill a table: one row per card, one column per criterion, each cell a few words from that card.
+  You type the criteria or let the model suggest them, and the exact request is shown before anything is sent.
+  Click a cell to open the card it came from; **Add to output** puts the whole table in the output as one item.
+  Demo mode replays a table for the sample conversation's three options.
+- Where the provider reports token usage, each answer shows its tokens in and out, and the panel header shows the sum for the card.
+  OpenAI, Anthropic, opencode and most OpenAI-compatible servers report usage; opencode also reports a cost, which is then shown.
+  prompt-tree keeps no price list, so no other cost is shown.
+  Demo mode shows estimated counts (about four characters per token).
+
 ### Reading mode
 
 The book button at the top right of the panel widens it for long answers.

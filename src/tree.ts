@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { ChatMessage, Clip, Conversation, FinalOutput, Thread, TitleSource, Turn } from "../shared/api";
+import type { ChatMessage, Clip, ComparisonTable, Conversation, FinalOutput, Thread, TitleSource, Turn, Usage } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -236,17 +236,17 @@ export function createSiblingBranch(conv: Conversation, threadId: string, now: n
   return parent ? createBranch(conv, parent.threadId, parent.turnId, now) : undefined;
 }
 
-// "Ask each": one branch per option after the given turn, each titled with its option (a user
-// title) and holding its first turn, answered by `model`. Returns the new thread and turn ids in order.
+// The one way of fanning out ("Ask each", and a message sent to several models): one branch per
+// item after the given turn, each titled with its item's title (a user title) and holding its first
+// turn, answered by the item's model. Returns the new thread and turn ids in order.
 export function createOptionBranches(
   conv: Conversation,
   threadId: string,
   turnId: string,
-  options: { title: string; prompt: string }[],
-  model: string | null,
+  options: { title: string; prompt: string; model: string | null }[],
   now: number,
 ): { conv: Conversation; threadIds: string[]; turnIds: string[] } {
-  const threads = options.map((o, i) => createThread({ threadId, turnId }, o.title, "user", [createTurn(o.prompt, model, now + i)], now + i));
+  const threads = options.map((o, i) => createThread({ threadId, turnId }, o.title, "user", [createTurn(o.prompt, o.model, now + i)], now + i));
   return { conv: { ...conv, threads: [...conv.threads, ...threads] }, threadIds: threads.map((t) => t.id), turnIds: threads.map((t) => t.turns[0]!.id) };
 }
 
@@ -866,4 +866,74 @@ export function roughTokens(text: string): number {
 export function branchCards(conv: Conversation, threadId: string): string[] {
   const ids = subtreeIds(conv, threadId);
   return treeOrder(conv).filter((t) => ids.has(t.id)).map((t) => t.id);
+}
+
+// ---------- many models and comparing ----------
+
+// The siblings that can be compared: the branches that leave from one turn and whose first answer
+// has text, in drawn order. Compare and the comparison table need at least two.
+export function comparableSiblings(conv: Conversation, turnId: string): Thread[] {
+  return childrenOfTurn(conv, turnId).filter((t) => t.turns[0] !== undefined && canBranchFrom(t.turns[0]));
+}
+
+// The turn a branch leaves from, when it and its siblings can be compared there.
+export function compareTurnOf(conv: Conversation, threadId: string): string | null {
+  const parent = findThread(conv, threadId)?.parent;
+  return parent && comparableSiblings(conv, parent.turnId).length >= 2 ? parent.turnId : null;
+}
+
+// waiting | streaming -> the same status, with the tokens the provider reported for the answer.
+export function recordUsage(conv: Conversation, turnId: string, usage: Usage | undefined): Conversation {
+  return usage ? updateTurn(conv, turnId, (t) => ({ ...t, usage })) : conv;
+}
+
+// What a card's answers used, added up over the answers that have a usage report.
+// counted: answers with a report; answers: answers that finished. costUsd only when every counted
+// answer reported a cost.
+export type CardUsage = { inputTokens: number; outputTokens: number; costUsd: number | null; counted: number; answers: number };
+
+export function cardUsage(thread: Thread): CardUsage {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cost: number | null = 0;
+  let counted = 0;
+  let answers = 0;
+  for (const turn of thread.turns) {
+    if (isInFlight(turn) || turn.status === "failed") continue;
+    answers++;
+    if (!turn.usage) continue;
+    counted++;
+    inputTokens += turn.usage.inputTokens;
+    outputTokens += turn.usage.outputTokens;
+    cost = cost === null || turn.usage.costUsd === null ? null : cost + turn.usage.costUsd;
+  }
+  return { inputTokens, outputTokens, costUsd: counted > 0 ? cost : null, counted, answers };
+}
+
+// The comparison table of the branches that leave from a turn, if one was made. Rows whose branch
+// was deleted since are left out.
+export function comparisonTable(conv: Conversation, turnId: string): ComparisonTable | undefined {
+  const table = (conv.tables ?? []).find((t) => t.turnId === turnId);
+  if (!table) return undefined;
+  return { ...table, rows: table.rows.filter((r) => findThread(conv, r.threadId) !== undefined) };
+}
+
+// A new table for a turn replaces that turn's old one.
+export function setComparisonTable(conv: Conversation, table: ComparisonTable): Conversation {
+  return { ...conv, tables: [...(conv.tables ?? []).filter((t) => t.turnId !== table.turnId), table] };
+}
+
+// The table as markdown, for the output: each row starts with its branch's path number and title,
+// so every cell can be traced to the card it came from.
+export function tableMarkdown(conv: Conversation, table: ComparisonTable): string {
+  const numbers = pathNumbers(conv);
+  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  const head = `| Option | ${table.criteria.map(cell).join(" | ")} |`;
+  const rule = `|${" --- |".repeat(table.criteria.length + 1)}`;
+  const rows = table.rows.map((r) => {
+    const thread = findThread(conv, r.threadId);
+    const name = thread ? `${numbers[thread.id] ?? "?"} ${threadTitle(thread)}` : "?";
+    return `| ${cell(name)} | ${table.criteria.map((_, i) => cell(r.cells[i] ?? "")).join(" | ")} |`;
+  });
+  return [head, rule, ...rows].join("\n");
 }

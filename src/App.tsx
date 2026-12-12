@@ -1,6 +1,7 @@
 import { RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 import { Canvas } from "./components/Canvas";
+import { CompareDialog } from "./components/Compare";
 import { ConflictBar } from "./components/ConflictBar";
 import { HandoffBar } from "./components/Handoff";
 import { RightPanel } from "./components/RightPanel";
@@ -60,6 +61,7 @@ export function App() {
         </main>
         {layout === "wide" && <RightPanel />}
       </div>
+      <CompareDialog />
     </TipProvider>
   );
 }

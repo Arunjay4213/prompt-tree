@@ -16,6 +16,11 @@ const NO_INSTRUCTION = "\n\n---\n\nNo extra instruction was given.";
 const REWRITE_START = "You rewrite one follow-up question";
 const OPTIONS_HEADER = "The options, in order:\n";
 const QUESTION_HEADER = "\n\n---\n\nThe follow-up question:\n";
+// These must match CRITERIA_SYSTEM, TABLE_SYSTEM, the option headings and CRITERIA_HEADER in src/compare.ts.
+const CRITERIA_START = "You propose criteria";
+const TABLE_START = "You fill a comparison table";
+const OPTION_HEADING = /^### Option \d+: (.*)$/gm;
+const CRITERIA_HEADER = "The criteria, in order:\n";
 
 const GENERIC_ANSWER = [
   "Demo mode does not call a model, so this is a sample answer. It has the shape of a real one, so every feature can be tried on it.",
@@ -25,6 +30,17 @@ const GENERIC_ANSWER = [
   "### Combine\n\nAdd the answers you like to the output, then combine them into one document in the Output tab.",
   "- The suggested question on the start screen replays answers recorded from a real model.\n- Any other question gets this sample answer.",
   "For real answers, put an API key in `.env` and start the app with:\n\n```sh\npnpm dev\n```",
+].join("\n\n");
+
+// demo-b's sample answer: the same shape, some sentences the same and some different, so a message
+// sent to both demo models shows what Compare marks as shared and as unique.
+const GENERIC_ANSWER_B = [
+  "This is the second demo model, so this sample answer is worded a little differently from the first one. Demo mode does not call a model.",
+  'Its headings become options to branch from when your question asks for options (for example "what are my options?"), and typing "each" in a follow-up brings up Ask each.',
+  "### Branch per option\n\nEvery option here can become a card of its own with one click. Each card only sees its own path back to the first question.",
+  "### Ask each\n\nType one question and press Ask each. It becomes one card per option, and all of them are answered at once.",
+  "### Compare\n\nWhen several models answer one message, Compare puts their answers side by side. It marks what only one of them said.",
+  "- The suggested question on the start screen replays answers recorded from a real model.\n- Any other question gets this sample answer.",
 ].join("\n\n");
 
 // Trimmed, lower case, whitespace collapsed.
@@ -109,6 +125,70 @@ function rewriteReply(message: string): string {
   return JSON.stringify(titles.map((title) => (each.test(question) ? question.replace(each, title) : `For ${title}, ${lowered}`)));
 }
 
+// ---------- the comparison table ----------
+
+// Recorded for the sample's three options (the branches of its first answer), written from their
+// recorded answers: the criteria a model would suggest, and the cells for each criterion.
+const SAMPLE_CRITERIA = ["Monthly cost", "What breaks first", "Extra infrastructure"];
+const SAMPLE_CELLS: Record<string, Record<string, string>> = {
+  "postgresql full-text search": {
+    "monthly cost": "No service fee; about $20-$100+ for storage and capacity",
+    "what breaks first": "Query latency and write speed as the index grows",
+    "extra infrastructure": "None: runs inside PostgreSQL",
+  },
+  "pg_trgm fuzzy search": {
+    "monthly cost": "$0 if the database has room, else a bigger instance",
+    "what breaks first": "Latency on broad or very short searches",
+    "extra infrastructure": "None: a PostgreSQL extension",
+  },
+  "dedicated search engine": {
+    "monthly cost": "$50-$300 managed Meilisearch or Typesense; $100-$500+ OpenSearch",
+    "what breaks first": "RAM and disk headroom",
+    "extra infrastructure": "A separate search service to run and back up",
+  },
+};
+
+type TableOption = { title: string; text: string };
+
+// The options of a table request, each with its title and its text.
+function tableOptionsOf(message: string): TableOption[] {
+  const headings = [...message.matchAll(OPTION_HEADING)];
+  return headings.map((h, i) => {
+    const end = headings[i + 1]?.index ?? message.indexOf("\n\n---\n\n", h.index);
+    return { title: h[1]!.trim(), text: message.slice(h.index + h[0].length, end < 0 ? message.length : end).trim() };
+  });
+}
+
+function isSampleOptions(options: TableOption[]): boolean {
+  return options.length > 0 && options.every((o) => SAMPLE_CELLS[normal(o.title)] !== undefined);
+}
+
+function criteriaReply(message: string): string {
+  return JSON.stringify(isSampleOptions(tableOptionsOf(message)) ? SAMPLE_CRITERIA : ["Main point", "Best for", "Watch out for"]);
+}
+
+// A cell for any other option: the first sentence of its answer that shares a word with the
+// criterion, else its sentence at the criterion's position, cut to twelve words.
+function demoCell(option: TableOption, criterion: string, column: number): string {
+  const answer = option.text.slice(option.text.indexOf("Answer:") + 7).replace(/[#*`>|-]/g, " ");
+  const sentences = answer.split(/(?<=[.!?])\s+/).map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => x.split(" ").length >= 3);
+  const keys = criterion.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+  const hit = sentences.find((x) => keys.some((k) => x.toLowerCase().includes(k))) ?? sentences[column % Math.max(1, sentences.length)] ?? "Not stated";
+  const words = hit.split(" ");
+  return words.length > 12 ? `${words.slice(0, 12).join(" ")}...` : hit;
+}
+
+function tableReply(message: string): string {
+  const options = tableOptionsOf(message);
+  const at = message.lastIndexOf(CRITERIA_HEADER);
+  const criteria = message
+    .slice(at + CRITERIA_HEADER.length)
+    .split("\n")
+    .map((line) => line.replace(/^\d+\.\s*/, "").trim())
+    .filter(Boolean);
+  return JSON.stringify(options.map((o) => criteria.map((c, i) => SAMPLE_CELLS[normal(o.title)]?.[normal(c)] ?? demoCell(o, c, i))));
+}
+
 function chatReply(prompt: string): string {
   if (REPLAY === null) return GENERIC_ANSWER;
   const recorded = REPLAY.answersByPrompt.get(normal(prompt));
@@ -118,17 +198,20 @@ function chatReply(prompt: string): string {
   return option?.answer ?? GENERIC_ANSWER;
 }
 
-// First match wins: Combine, then the Ask each rewrite, then a recorded prompt, then an option title,
-// then the sample answer.
-function replyFor(request: ProviderRequest): string {
+// First match wins: Combine, then the Ask each rewrite, then the two table requests, then a recorded
+// prompt, then an option title, then the sample answer.
+function replyFor(request: ProviderRequest, modelName: string): string {
   const prompt = request.messages.at(-1)?.content ?? "";
   if (request.system?.startsWith(COMBINE_START)) return combineReply(prompt);
   if (request.system?.startsWith(REWRITE_START)) return rewriteReply(prompt);
-  return chatReply(prompt);
+  if (request.system?.startsWith(CRITERIA_START)) return criteriaReply(prompt);
+  if (request.system?.startsWith(TABLE_START)) return tableReply(prompt);
+  const reply = chatReply(prompt);
+  return reply === GENERIC_ANSWER && modelName === "demo-b" ? GENERIC_ANSWER_B : reply;
 }
 
-async function complete(_modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal): Promise<AnswerEnd> {
-  const text = replyFor(request);
+async function complete(modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal): Promise<AnswerEnd> {
+  const text = replyFor(request, modelName);
   // About 100 chunks at 20 ms each: roughly 2 seconds in total.
   const chunkSize = Math.max(4, Math.ceil(text.length / 100));
   for (let start = 0; start < text.length; start += chunkSize) {
@@ -136,7 +219,10 @@ async function complete(_modelName: string, request: ProviderRequest, onText: On
     if (signal.aborted) return { type: "disconnected" };
     await onText(text.slice(start, start + chunkSize));
   }
-  return { type: "done", outcome: "complete" };
+  // No model ran, so the usage is an estimate (about four characters per token), so the token
+  // labels can be seen in demo mode. No price: costUsd stays null.
+  const sent = (request.system ?? "").length + request.messages.reduce((n, m) => n + m.content.length, 0);
+  return { type: "done", outcome: "complete", usage: { inputTokens: Math.ceil(sent / 4), outputTokens: Math.ceil(text.length / 4), costUsd: null } };
 }
 
 export const demo: Provider = {

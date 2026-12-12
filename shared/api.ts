@@ -21,6 +21,7 @@ export type Turn = {
   error: string | null;
   createdAt: number;
   model: string | null; // id of the model that answered (ModelInfo.id); null for turns saved before this existed
+  usage?: Usage; // tokens the provider reported for this answer; absent when it reported none
 };
 
 // How a thread's card is drawn on the canvas.
@@ -82,11 +83,31 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  tables?: ComparisonTable[]; // comparison tables of sibling branches; absent in conversations saved before tables existed
 };
 
 export type ConversationSummary = { id: string; title: string; updatedAt: number };
 
 export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
+
+// ---------- Many models and comparing ----------
+
+// Tokens one answer used, as the provider reported them. inputTokens counts everything sent,
+// cached or not. costUsd is set only when the provider itself reported a price (opencode does);
+// prompt-tree keeps no price list, so it is null for every other provider.
+export type Usage = { inputTokens: number; outputTokens: number; costUsd: number | null };
+
+// A comparison table filled by the model from sibling branches: the branches that leave from
+// `turnId` are the rows (in `rows` order), `criteria` are the columns. Each cell is short text taken
+// from that row's branch. One table per turn; a new one replaces the old one.
+export type ComparisonTable = {
+  id: string;
+  turnId: string;
+  criteria: string[];
+  rows: { threadId: string; cells: string[] }[];
+  model: string | null;
+  createdAt: number;
+};
 
 // ---------- HTTP API (all under /api) ----------
 //
@@ -155,7 +176,7 @@ export type CompleteRequest = {
 // If the browser closes the request, the server cancels the model call.
 export type StreamEvent =
   | { type: "text"; text: string } // append to the answer
-  | { type: "done"; outcome: "complete" | "cut_off" } // cut_off: the model hit its output length limit
+  | { type: "done"; outcome: "complete" | "cut_off"; usage?: Usage } // cut_off: the model hit its output length limit; usage when the provider reported it
   | { type: "error"; message: string }; // readable reason, safe to show to the user
 
 // ---------- Send to a coding agent (handoff) ----------

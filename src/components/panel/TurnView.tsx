@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Copy, CornerDownRight, GitBranch, Paperclip, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Columns3, Copy, CornerDownRight, GitBranch, Paperclip, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Turn } from "../../../shared/api";
@@ -13,10 +13,12 @@ import {
   retryTurn,
   selectOpenConversation,
   splitOff,
+  startCompare,
   stopTurn,
   toggleAnswerClip,
   useStore,
 } from "../../store";
+import { usageLabel } from "../../compare";
 import { modelName, offeredOptions, plural, splitQuote } from "../../text";
 import * as tree from "../../tree";
 import { Markdown, useStreamText } from "../Markdown";
@@ -32,9 +34,10 @@ type TurnFacts = {
   retry: string | null;
   remove: string | null;
   tip: boolean; // the first-use tip goes under this turn
+  compare: number; // branches from this turn whose answers can be compared (Compare shows from 2)
 };
 
-const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false };
+const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false, compare: 0 };
 const NONE: never[] = [];
 
 function reason(allowed: tree.Allowed): string | null {
@@ -71,6 +74,7 @@ export const TurnView = memo(function TurnView({
         retry: reason(tree.retryAllowed(conv, turn.id)),
         remove: reason(tree.removeAllowed(conv, turn.id)),
         tip: role === "own" && s.tip.kind === "pending" && s.tip.conversationId === conv.id && tree.rootThread(conv).turns[0]?.id === turn.id,
+        compare: tree.comparableSiblings(conv, turn.id).length,
       };
     }),
   );
@@ -124,6 +128,13 @@ export const TurnView = memo(function TurnView({
             {modelName(turn.model)}
           </span>
           <TurnState turn={turn} />
+          {turn.usage && !inFlight && (
+            <Tip content="Tokens the provider reported for this answer: everything sent in, and the answer out.">
+              <span tabIndex={0} data-testid="turn-tokens" className="label-sm num min-w-0 truncate text-muted outline-none">
+                {usageLabel(turn.usage)}
+              </span>
+            </Tip>
+          )}
           <span className="flex-1" />
           {inFlight && (
             <Button size="sm" icon={Square} data-testid="turn-stop" onClick={() => stopTurn(turn.id)}>
@@ -201,6 +212,17 @@ export const TurnView = memo(function TurnView({
           <ActionButton icon={Copy} testId="turn-copy" tip="Copies this answer as markdown." disabledReason={hasAnswer ? null : "There is no answer to copy"} onClick={copy}>
             Copy
           </ActionButton>
+          {facts.compare >= 2 && (
+            <ActionButton
+              icon={Columns3}
+              testId="turn-compare"
+              tip="Shows the answers of the cards that branch from here side by side, with what they share and what is unique to each marked."
+              disabledReason={null}
+              onClick={() => startCompare(turn.id)}
+            >
+              Compare <span className="num">{facts.compare}</span>
+            </ActionButton>
+          )}
           {role === "own" && (
             <MoreMenu label="More actions" testId="turn-more">
               <MenuItem
