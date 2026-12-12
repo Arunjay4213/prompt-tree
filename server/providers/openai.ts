@@ -3,7 +3,13 @@
 // OPENAI_MODEL is still honoured when OPENAI_MODELS is not set.
 
 import OpenAI, { APIConnectionError, APIError, AuthenticationError, RateLimitError } from "openai";
+import type { Usage } from "../../shared/api";
 import { nameList, type AnswerEnd, type OnText, type Provider, type ProviderRequest } from "./common";
+
+// The Responses API reports usage on the final response. input_tokens includes cached input.
+function usageOf(usage: OpenAI.Responses.ResponseUsage | null | undefined): Usage | undefined {
+  return usage ? { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, costUsd: null } : undefined;
+}
 
 // The SDK reads OPENAI_API_KEY from the environment. Created on first use.
 let client: OpenAI | undefined;
@@ -23,10 +29,10 @@ async function complete(modelName: string, request: ProviderRequest, onText: OnT
         case "response.refusal.done":
           return { type: "error", message: `The model declined to answer: ${event.refusal}` };
         case "response.completed":
-          return { type: "done", outcome: "complete" };
+          return { type: "done", outcome: "complete", usage: usageOf(event.response.usage) };
         case "response.incomplete": {
           const reason = event.response.incomplete_details?.reason ?? "unknown";
-          if (reason === "max_output_tokens") return { type: "done", outcome: "cut_off" };
+          if (reason === "max_output_tokens") return { type: "done", outcome: "cut_off", usage: usageOf(event.response.usage) };
           return { type: "error", message: `The answer stopped early (reason: ${reason}).` };
         }
         case "response.failed":

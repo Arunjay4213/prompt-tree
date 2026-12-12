@@ -37,13 +37,14 @@ function folderName(directory: string): string {
 }
 
 // `labelled`: the tie button has its words next to the icon (the start box has room for them).
-export function Answerer({ className = "", labelled = false }: { className?: string; labelled?: boolean }) {
+// `several`: the model picker can tick several models (only for a conversation that is not tied).
+export function Answerer({ className = "", labelled = false, several = false }: { className?: string; labelled?: boolean; several?: boolean }) {
   const project = useStore((s) => selectOpenConversation(s)?.project);
   const offered = useStore(agentOffered);
   if (!project) {
     return (
       <span className={`flex min-w-0 items-center gap-1 ${className}`}>
-        <ModelPicker className="max-w-full" />
+        <ModelPicker several={several} className="max-w-full" />
         {offered &&
           (labelled ? (
             <Tip content="Answer from a project folder with a read-only coding agent">

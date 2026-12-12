@@ -57,6 +57,5 @@ export async function demoAgentAnswer(request: AgentAnswerRequest, send: (event:
     await send({ type: "text", text: text.slice(start, start + chunkSize) });
   }
   // A sample answer has no usage to report; a recorded one reports what opencode reported.
-  if (recorded?.agent?.usage) await send({ type: "usage", usage: recorded.agent.usage });
-  await send({ type: "done", outcome: "complete" });
+  await send({ type: "done", outcome: "complete", usage: recorded?.usage });
 }

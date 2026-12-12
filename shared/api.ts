@@ -22,6 +22,7 @@ export type Turn = {
   createdAt: number;
   model: string | null; // id of the model that answered (ModelInfo.id); null for turns saved before this existed
   agent?: AgentTurn; // present when a coding agent answered (a project conversation); see the end of this file
+  usage?: Usage; // tokens the provider reported for this answer; absent when it reported none
 };
 
 // How a thread's card is drawn on the canvas.
@@ -52,6 +53,7 @@ export type Thread = {
   branchesView: BranchesView;
   turns: Turn[];
   createdAt: number;
+  branchKind?: BranchKind; // how a branch relates to the turn it leaves from; missing means "after"
   askedBy?: AskedBy; // absent: the person asked it in the app (every thread saved before this existed)
   decision?: BranchDecision; // missing means { kind: "open" }; see "Decide and deliver" below
   // Context control (see "Context control" below). Missing means the default: nothing left out,
@@ -104,6 +106,7 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  tables?: ComparisonTable[]; // comparison tables of sibling branches; absent in conversations saved before tables existed
   checklist?: Checklist | null; // missing or null: no points were split out
   goal?: string; // what the person is trying to decide or make; "" or missing: no goal
   imported?: ImportInfo; // set on conversations brought in with Import chats; absent otherwise
@@ -160,6 +163,38 @@ export type ContextStart = { kind: "path" } | { kind: "summary"; text: string };
 export type ConversationSummary = { id: string; title: string; updatedAt: number; imported?: ImportSource };
 
 export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
+
+// ---------- Many models and comparing ----------
+
+// How a branch relates to the turn it leaves from (`parent.turnId`).
+// after:        it continues after that turn: its context includes that turn's question and answer.
+// same-message: it answers that turn's message again, with another model (a first question sent to
+//               several models). Its context stops before that turn, and its first turn repeats
+//               that turn's prompt. It never sees the parent's answer.
+export type BranchKind = "after" | "same-message";
+
+// Which siblings of a turn are compared.
+// answers:  the answers to that turn's message: the turn itself and its same-message branches.
+// branches: the branches that continue after it (Ask each, a message sent to several models, by hand).
+export type SiblingSet = "answers" | "branches";
+
+// Tokens one answer used, as the provider reported them. inputTokens counts everything sent,
+// cached or not. costUsd is set only when the provider itself reported a price (opencode does);
+// prompt-tree keeps no price list, so it is null for every other provider.
+export type Usage = { inputTokens: number; outputTokens: number; costUsd: number | null };
+
+// A comparison table filled by the model from one set of siblings of `turnId` (`set`): each card is
+// a row (in `rows` order), `criteria` are the columns. Each cell is short text taken from that row's
+// card. One table per turn and set; a new one replaces the old one.
+export type ComparisonTable = {
+  id: string;
+  turnId: string;
+  set?: SiblingSet; // missing means "branches"
+  criteria: string[];
+  rows: { threadId: string; cells: string[] }[];
+  model: string | null;
+  createdAt: number;
+};
 
 // ---------- HTTP API (all under /api) ----------
 //
@@ -232,7 +267,7 @@ export type CompleteRequest = {
 // If the browser closes the request, the server cancels the model call.
 export type StreamEvent =
   | { type: "text"; text: string } // append to the answer
-  | { type: "done"; outcome: "complete" | "cut_off" } // cut_off: the model hit its output length limit
+  | { type: "done"; outcome: "complete" | "cut_off"; usage?: Usage } // cut_off: the model hit its output length limit; usage when the provider reported it
   | { type: "error"; message: string }; // readable reason, safe to show to the user
 
 // ---------- Send to a coding agent (handoff) ----------
@@ -312,9 +347,6 @@ export type ProjectAgentTarget =
 export type AgentToolStatus = "running" | "done" | "failed";
 export type AgentToolLine = { id: string; text: string; status: AgentToolStatus };
 
-// Tokens and cost of one answer, summed over the agent's model calls for it (cost in US dollars).
-export type AgentUsage = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number };
-
 // How the session that answered a turn came about.
 // new:             the first turn of the conversation: a new session.
 // continued:       the session of the previous turn on the path, prompted with only the new message.
@@ -336,7 +368,6 @@ export type AgentTurn = {
   userMessageId: string | null;
   origin: AgentSessionOrigin | null;
   tools: AgentToolLine[];
-  usage: AgentUsage | null;
 };
 
 export type ProjectCheckRequest = { directory: string };
@@ -355,12 +386,12 @@ export type AgentAnswerRequest = {
   transcript: ChatMessage[];
 };
 
-// The stream is StreamEvent plus these, in any order before the final "done" or "error".
+// The stream is StreamEvent plus these, in any order before the final "done" or "error". The answer's
+// tokens and cost, summed over the agent's model calls for it, come with "done" as Turn.usage.
 export type AgentStreamEvent =
   | StreamEvent
   | { type: "session"; sessionId: string; userMessageId: string; origin: AgentSessionOrigin }
-  | { type: "tool"; line: AgentToolLine }
-  | { type: "usage"; usage: AgentUsage };
+  | { type: "tool"; line: AgentToolLine };
 
 // Start working session: fork the session of the given turn, lift the read-only rules on the fork
 // only, and send it `text` (the hand-off document). The planning sessions keep their rules.

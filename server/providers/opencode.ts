@@ -20,6 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Usage } from "../../shared/api";
 import { nameList, type AnswerEnd, type OnText, type Provider, type ProviderRequest, type TerminalEvent } from "./common";
 
 const BASE_URL = (process.env.OPENCODE_URL ?? "").replace(/\/+$/, "");
@@ -54,7 +55,15 @@ type Agent = "prompt-tree" | "build";
 // The parts of opencode events this provider reads.
 export type OpencodeEvent = {
   type: string;
-  data?: { sessionID?: string; delta?: string; finish?: string; reason?: string; error?: { message?: string } };
+  data?: {
+    sessionID?: string;
+    delta?: string;
+    finish?: string;
+    reason?: string;
+    error?: { message?: string };
+    tokens?: { input?: number; output?: number; cache?: { read?: number; write?: number } };
+    cost?: number;
+  };
 };
 
 // Calls the opencode API. Every failure becomes an Error with a message that is safe to show.
@@ -121,18 +130,23 @@ export function transcriptPrompt(request: ProviderRequest): string {
 
 // Follows one session's events until its execution ends.
 async function readAnswer(events: AsyncGenerator<OpencodeEvent>, sessionID: string, onText: OnText): Promise<TerminalEvent> {
+  // Each step reports its tokens and its cost in US dollars (from opencode's model prices); an answer
+  // is normally one step, and the steps are added up. No step report: no usage.
+  let usage: Usage | undefined;
   for await (const event of events) {
     if (event.data?.sessionID !== sessionID) continue;
     switch (event.type) {
       case "session.text.delta":
         await onText(event.data.delta ?? "");
         break;
-      case "session.step.ended":
-        if (event.data.finish === "length") return { type: "done", outcome: "cut_off" };
+      case "session.step.ended": {
+        usage = addStepUsage(usage, event.data);
+        if (event.data.finish === "length") return { type: "done", outcome: "cut_off", usage };
         if (event.data.finish === "content-filter") return { type: "error", message: "The answer was stopped by the model's content filter." };
         break;
+      }
       case "session.execution.succeeded":
-        return { type: "done", outcome: "complete" };
+        return { type: "done", outcome: "complete", usage };
       case "session.execution.failed":
         return { type: "error", message: `opencode could not answer: ${event.data.error?.message ?? "no reason given"}` };
       case "session.execution.interrupted":
@@ -140,6 +154,20 @@ async function readAnswer(events: AsyncGenerator<OpencodeEvent>, sessionID: stri
     }
   }
   return { type: "error", message: "The connection to opencode was lost before the answer finished." };
+}
+
+// Input counts uncached input plus cache reads and writes (all of it was sent). Output is opencode's
+// output count as reported (its separate reasoning count is not added).
+export function addStepUsage(sum: Usage | undefined, data: NonNullable<OpencodeEvent["data"]>): Usage | undefined {
+  const tokens = data.tokens;
+  if (!tokens) return sum;
+  const input = (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
+  const cost = typeof data.cost === "number" ? data.cost : null;
+  return {
+    inputTokens: (sum?.inputTokens ?? 0) + input,
+    outputTokens: (sum?.outputTokens ?? 0) + (tokens.output ?? 0),
+    costUsd: cost === null ? (sum?.costUsd ?? null) : (sum?.costUsd ?? 0) + cost,
+  };
 }
 
 // Stops the session if it is still running and deletes it, so prompt-tree's requests do not fill the

@@ -1,10 +1,10 @@
 // What the coding agent did for one turn of a project conversation: one compact line per tool call
 // ("read src/tide.js", "searched for RETRY_LIMIT"), while it works and after, then a quiet line with
-// how the session came about and the tokens and cost opencode reported.
+// how the session came about. Tokens and cost are on the answer's label row (Turn.usage).
 
 import { Check, FileText, Search, FolderTree, X, type LucideIcon } from "lucide-react";
-import type { AgentSessionOrigin, AgentToolLine, AgentTurn, AgentUsage } from "../../../shared/api";
-import { ICON, LabelSm, LiveDot } from "../ui";
+import type { AgentSessionOrigin, AgentToolLine, AgentTurn } from "../../../shared/api";
+import { ICON, LiveDot } from "../ui";
 
 function iconFor(line: AgentToolLine): LucideIcon {
   if (line.text.startsWith("read ")) return FileText;
@@ -13,16 +13,6 @@ function iconFor(line: AgentToolLine): LucideIcon {
   return Check;
 }
 
-function compact(n: number): string {
-  return n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
-export function usageText(usage: AgentUsage): string {
-  const input = usage.input + usage.cacheRead + usage.cacheWrite;
-  const cached = usage.cacheRead > 0 ? ` (${compact(usage.cacheRead)} cached)` : "";
-  const cost = usage.cost === 0 ? "free" : `$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`;
-  return `${compact(input)} in${cached} · ${compact(usage.output)} out · ${cost}`;
-}
 
 // Said only when it is worth knowing; a continued or new session needs no note.
 function originNote(origin: AgentSessionOrigin | null): string | null {
@@ -62,15 +52,5 @@ export function AgentActivity({ agent, live }: { agent: AgentTurn; live: boolean
       )}
       {note && !live && <p className="mt-1 text-[12.5px] leading-[1.5] text-muted">{note}</p>}
     </div>
-  );
-}
-
-// Under a finished agent answer: the tokens and cost opencode reported for it.
-export function AgentUsageLine({ usage }: { usage: AgentUsage | null }) {
-  if (usage === null) return null;
-  return (
-    <LabelSm className="mt-3 block text-muted">
-      <span data-testid="agent-usage" className="num">{usageText(usage)}</span>
-    </LabelSm>
   );
 }

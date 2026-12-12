@@ -11,10 +11,10 @@
 //   session.tool.called, joined by `id`.
 // Sessions are never deleted here: they are the branches' state, and the person sees them in opencode.
 
-import type { AgentAnswerRequest, AgentSessionOrigin, AgentStreamEvent, AgentToolLine, AgentUsage, ProjectAgentTarget, WorkSessionResult } from "../shared/api";
+import type { AgentAnswerRequest, AgentSessionOrigin, AgentStreamEvent, AgentToolLine, ProjectAgentTarget, Usage, WorkSessionResult } from "../shared/api";
 import { OPENCODE_TARGET, projectFolder, shellQuote } from "./handoff";
 import { MODE, MODELS } from "./model";
-import { call, readEvents, transcriptPrompt, type OpencodeEvent } from "./providers/opencode";
+import { addStepUsage, call, readEvents, transcriptPrompt, type OpencodeEvent } from "./providers/opencode";
 import { demoAgentAnswer } from "./demo/agent";
 
 // The read-only rules of every planning session. The last matching rule wins.
@@ -195,8 +195,6 @@ type ToolEventData = {
   delta?: string;
   finish?: string;
   reason?: string;
-  tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
-  cost?: number;
 };
 
 // ---------- answering ----------
@@ -214,7 +212,7 @@ const EVENT_TYPES = [
   "session.execution.interrupted",
 ];
 
-// Answers one turn. Sends the session event first, then tool lines, text and usage as they come, and
+// Answers one turn. Sends the session event first, then tool lines and text as they come, and
 // ends with exactly one "done" or "error" event (unless the browser went away).
 export async function agentAnswer(request: AgentAnswerRequest, send: (event: AgentStreamEvent) => Promise<void>, signal: AbortSignal): Promise<void> {
   if (AGENT_TARGET.kind === "demo") return demoAgentAnswer(request, send, signal);
@@ -257,7 +255,7 @@ async function followAnswer(
 ): Promise<Extract<AgentStreamEvent, { type: "done" | "error" }>> {
   const names = new Map<string, string>();
   const lines = new Map<string, AgentToolLine>();
-  const usage: AgentUsage = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  let usage: Usage | undefined;
   let cutOff = false;
   // Text blocks of separate model steps (before and after a tool call) are separate paragraphs.
   let wroteText = false;
@@ -294,17 +292,11 @@ async function followAnswer(
         break;
       }
       case "session.step.ended":
-        usage.input += data.tokens?.input ?? 0;
-        usage.output += data.tokens?.output ?? 0;
-        usage.reasoning += data.tokens?.reasoning ?? 0;
-        usage.cacheRead += data.tokens?.cache?.read ?? 0;
-        usage.cacheWrite += data.tokens?.cache?.write ?? 0;
-        usage.cost += data.cost ?? 0;
-        await send({ type: "usage", usage: { ...usage } });
+        usage = addStepUsage(usage, event.data as NonNullable<OpencodeEvent["data"]>);
         if (data.finish === "length") cutOff = true;
         break;
       case "session.execution.succeeded":
-        return { type: "done", outcome: cutOff ? "cut_off" : "complete" };
+        return { type: "done", outcome: cutOff ? "cut_off" : "complete", usage };
       case "session.execution.failed":
         return { type: "error", message: `opencode could not answer: ${data.error?.message ?? "no reason given"}` };
       case "session.execution.interrupted":

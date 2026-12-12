@@ -187,7 +187,7 @@ function Combine({ conv }: { conv: Conversation }) {
             </Button>
           </span>
         )}
-        <ModelPicker className="max-w-[min(100%,40cqw)]" />
+        <ModelPicker combine className="max-w-[min(100%,40cqw)]" />
         {running ? (
           <Button icon={Square} data-testid="combine-stop" onClick={stopCombine}>
             Stop

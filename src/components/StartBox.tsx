@@ -1,6 +1,8 @@
 import { CornerDownRight } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { selectOpenConversation, sendFirstPrompt, setDraft, useStore } from "../store";
+import { modelName } from "../text";
 import { useLayout } from "./layout";
 import { Answerer } from "./ProjectPicker";
 import { Button, ICON, Label, LabelSm } from "./ui";
@@ -10,6 +12,8 @@ const STEPS = [
   { n: "02", name: "Branch", text: "Follow side questions in their own cards. Each branch only sees its own path." },
   { n: "03", name: "Collect", text: "Pick the best parts from any branch and combine them." },
 ];
+
+const NO_IDS: string[] = [];
 
 // The start screen of a blank conversation: one question starts the tree.
 // Its text is the root thread's draft, so it survives switching away and back (and a reload).
@@ -35,6 +39,8 @@ export function StartBox() {
     el.style.height = `${Math.min(el.scrollHeight, 264)}px`;
   }, [text]);
 
+  // A project conversation is answered by its coding agent alone, so ticks do not apply to it.
+  const several = useStore(useShallow((s) => (s.modelChoice.kind === "several" && !selectOpenConversation(s)?.project ? s.modelChoice.ids : NO_IDS)));
   const send = () => {
     if (!empty) sendFirstPrompt(text.trim());
   };
@@ -76,11 +82,23 @@ export function StartBox() {
           </div>
           <div className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
             <div className="flex min-w-0 items-center gap-3">
-              <Answerer labelled className="-ml-2 max-w-[260px]" />
+              <Answerer labelled several className="-ml-2 max-w-[260px]" />
               {!compact && <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>}
             </div>
-            <Button variant="primary" disabledReason={empty ? "Write a question first" : null} onClick={send}>
-              Start
+            <Button
+              variant="primary"
+              data-testid="start-send"
+              tip={several.length >= 2 ? `Asks ${several.map(modelName).join(", ")} at once: the first answers in the first card, each other one in a card of its own beside it.` : undefined}
+              disabledReason={empty ? "Write a question first" : null}
+              onClick={send}
+            >
+              {several.length >= 2 ? (
+                <>
+                  Start with <span className="num">{several.length}</span>
+                </>
+              ) : (
+                "Start"
+              )}
             </Button>
           </div>
         </div>

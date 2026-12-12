@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Copy, CornerDownRight, GitBranch, Paperclip, Pin, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Columns3, Copy, CornerDownRight, GitBranch, Paperclip, Pin, RotateCcw, Square, X, type LucideIcon } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Turn } from "../../../shared/api";
@@ -14,16 +14,18 @@ import {
   retryTurn,
   selectOpenConversation,
   splitOff,
+  startCompare,
   stopTurn,
   toggleAnswerClip,
   useStore,
 } from "../../store";
+import { usageLabel } from "../../compare";
 import { modelName, offeredOptions, plural, splitQuote } from "../../text";
 import * as tree from "../../tree";
 import { Markdown, useStreamText } from "../Markdown";
 import { MenuItem, MoreMenu } from "../Menu";
 import { Button, ICON, IconButton, LabelSm, LiveDot, Skeleton, Tag, Tip } from "../ui";
-import { AgentActivity, AgentUsageLine } from "./AgentActivity";
+import { AgentActivity } from "./AgentActivity";
 
 // What a turn needs from the rest of the conversation, as plain values, so the turn re-renders
 // only when one of them changes (not on every streamed chunk of another turn).
@@ -34,9 +36,11 @@ type TurnFacts = {
   retry: string | null;
   remove: string | null;
   tip: boolean; // the first-use tip goes under this turn
+  answers: number; // answers to this turn's message (it and its same-message branches); Compare shows from 2
+  branches: number; // branches after this turn whose answers can be compared; Compare shows from 2
 };
 
-const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false };
+const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false, answers: 0, branches: 0 };
 const NONE: never[] = [];
 
 function reason(allowed: tree.Allowed): string | null {
@@ -73,6 +77,8 @@ export const TurnView = memo(function TurnView({
         retry: reason(tree.retryAllowed(conv, turn.id)),
         remove: reason(tree.removeAllowed(conv, turn.id)),
         tip: role === "own" && s.tip.kind === "pending" && s.tip.conversationId === conv.id && tree.rootThread(conv).turns[0]?.id === turn.id,
+        answers: tree.comparableSiblings(conv, turn.id, "answers").length,
+        branches: tree.comparableSiblings(conv, turn.id, "branches").length,
       };
     }),
   );
@@ -130,6 +136,13 @@ export const TurnView = memo(function TurnView({
             {turn.agent ? `${turn.agent.agent} · ${modelName(turn.model).replace(/^opencode\//, "")} · read-only` : modelName(turn.model)}
           </span>
           <TurnState turn={turn} />
+          {turn.usage && !inFlight && (
+            <Tip content="Tokens the provider reported for this answer: everything sent in, and the answer out.">
+              <span tabIndex={0} data-testid="turn-tokens" className="label-sm num min-w-0 truncate text-muted outline-none">
+                {usageLabel(turn.usage)}
+              </span>
+            </Tip>
+          )}
           <span className="flex-1" />
           {inFlight && (
             <Button size="sm" icon={Square} data-testid="turn-stop" onClick={() => stopTurn(turn.id)}>
@@ -158,7 +171,6 @@ export const TurnView = memo(function TurnView({
               <Markdown text={answer} />
             </div>
           )}
-          {turn.agent && !inFlight && turn.status !== "failed" && <AgentUsageLine usage={turn.agent.usage} />}
           {turn.status === "stopped" && !hasAnswer && <p className="text-[14px] leading-[1.5] text-muted">Stopped before any text arrived.</p>}
           {turn.status === "truncated" && (
             <p className="mt-4 text-[14px] leading-[1.5] text-pretty text-muted">
@@ -209,6 +221,29 @@ export const TurnView = memo(function TurnView({
           <ActionButton icon={Copy} testId="turn-copy" tip="Copies this answer as markdown." disabledReason={hasAnswer ? null : "There is no answer to copy"} onClick={copy}>
             Copy
           </ActionButton>
+          {facts.answers >= 2 && (
+            <ActionButton
+              icon={Columns3}
+              testId="turn-compare-answers"
+              tip="Shows every model's answer to this message side by side, this one included, with what they share and what is unique to each marked."
+              disabledReason={null}
+              onClick={() => startCompare(turn.id, "answers")}
+            >
+              Compare <span className="num">{facts.answers}</span> answers
+            </ActionButton>
+          )}
+          {facts.branches >= 2 && (
+            <ActionButton
+              icon={Columns3}
+              testId="turn-compare"
+              tip="Shows the answers of the cards that branch from here side by side, with what they share and what is unique to each marked."
+              disabledReason={null}
+              onClick={() => startCompare(turn.id, "branches")}
+            >
+              Compare <span className="num">{facts.branches}</span>
+              {facts.answers >= 2 && " branches"}
+            </ActionButton>
+          )}
           {wideActions && (
             <ActionButton icon={Pin} testId="turn-pin" tip="Pins this answer into another branch's context. The tree does not change." disabledReason={pinReason} onClick={pin}>
               Use in branch

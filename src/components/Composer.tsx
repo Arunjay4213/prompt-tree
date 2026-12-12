@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Thread } from "../../shared/api";
-import { askEach, branchFromLastTurn, branchOff, continueHere, selectOpenConversation, setDraft, useStore } from "../store";
-import { answerOptions, offeredOptions, refersToEach } from "../text";
+import { askEach, branchFromLastTurn, branchOff, continueHere, selectOpenConversation, sendToModels, setDraft, useStore } from "../store";
+import { answerOptions, modelName, offeredOptions, refersToEach } from "../text";
 import * as tree from "../tree";
 import { useLayout } from "./layout";
 import { Answerer, selectAnswererShown } from "./ProjectPicker";
@@ -92,6 +92,12 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
   const options = splitting ? splitOptions : offered.length > 0 ? offered : refersToEach(draft) ? detected : NO_OPTIONS;
   const ref = useRef<HTMLTextAreaElement>(null);
   const pickerShown = useStore(selectAnswererShown);
+  // A project conversation is answered by its coding agent, never by several models at once.
+  const project = useStore((s) => selectOpenConversation(s)?.project !== undefined);
+  // Several models ticked: the message goes to each of them, one new branch per model, so Send and
+  // New branch become one action, "Send to N".
+  const several = useStore(useShallow((s) => (s.modelChoice.kind === "several" ? s.modelChoice.ids : NO_OPTIONS)));
+  const multi = several.length >= 2 && !project;
   // Compact (a phone): no key hints (no keyboard shortcuts on a touch screen), and the model picker
   // gets a row of its own above the buttons, so its name is never cut to a letter.
   const compact = useLayout() === "compact";
@@ -146,7 +152,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
     return () => observer.disconnect();
   }, []);
   // The level belongs to one layout (row width and buttons); a new layout starts again from 0.
-  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}|${compact}`;
+  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}|${compact}|${several.length}`;
   const [fitted, setFitted] = useState<{ key: string; squeeze: Squeeze }>({ key: "", squeeze: 0 });
   const squeeze: Squeeze = fitted.key === layoutKey ? fitted.squeeze : 0;
   useLayoutEffect(() => {
@@ -177,6 +183,12 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
       return;
     }
     if (!prompt) return;
+    if (multi) {
+      if (action === "each" || (mode === "open" && branchReason !== null)) return;
+      if (document.activeElement === ref.current) setRefocus("yes");
+      sendToModels(threadId, prompt);
+      return;
+    }
     if (document.activeElement === ref.current) setRefocus("yes");
     if (action === "each") {
       if (canAskEach) void askEach(threadId, prompt);
@@ -216,7 +228,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
         </div>
         {compact && pickerShown && mode !== "splitting" && (
           <div className="mt-2 flex min-w-0">
-            <Answerer className="-ml-2 max-w-full" />
+            <Answerer several className="-ml-2 max-w-full" />
           </div>
         )}
         <div ref={rowRef} className={`@container flex items-center gap-3 ${compact && pickerShown ? "mt-2" : "mt-3"}`}>
@@ -227,11 +239,34 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
                 <span className="truncate">Splitting across {options.length} options</span>
               </span>
             ) : (
-              pickerShown && !compact && <Answerer className="-ml-2 max-w-[min(100%,40cqw)]" />
+              pickerShown && !compact && <Answerer several className="-ml-2 max-w-[min(100%,40cqw)]" />
             )}
           </div>
           <div ref={rightRef} className="flex shrink-0 items-center gap-2">
-            {mode === "first" ? (
+            {multi ? (
+              <>
+                {canAskEach && (
+                  <Button
+                    size={size}
+                    data-testid="composer-ask-each"
+                    disabledReason="Ask each uses one model. Untick the extra models first."
+                  >
+                    Ask each <span className="num text-[12px]">{options.length}</span>
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size={size}
+                  keyHint={hint(3, "Enter")}
+                  data-testid="composer-send-models"
+                  tip={`Sends this message to ${several.length} models at once, each answering in its own new card from here: ${several.map(modelName).join(", ")}.`}
+                  disabledReason={blocked ?? (mode === "open" ? branchReason : null) ?? (empty ? "Type a message first" : null)}
+                  onClick={() => send("send")}
+                >
+                  Send to <span className="num">{several.length}</span>
+                </Button>
+              </>
+            ) : mode === "first" ? (
               <Button
                 variant="primary"
                 size={size}
