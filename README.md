@@ -209,6 +209,33 @@ The switch "Only the picked cards' own messages" leaves out the turns above them
 The document goes only to your own disk and your own opencode server.
 Demo mode supports selecting, the preview, copy and save, and writing the Claude Code file; the opencode target shows how to set it up.
 
+### Let a coding agent ask the tree (MCP)
+
+prompt-tree is also an MCP server, so a coding agent can read your trees and ask them side questions from the terminal.
+The server prints its address at start: `http://127.0.0.1:8787/mcp` (or your `PORT`).
+Add it to your agent with one line (start prompt-tree first):
+
+- **Claude Code**: `claude mcp add --transport http prompt-tree http://127.0.0.1:8787/mcp` (add `--scope project` to write it to the project's `.mcp.json`, which is `{"mcpServers": {"prompt-tree": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}}`).
+- **opencode**: `opencode mcp add prompt-tree --url http://127.0.0.1:8787/mcp` (add `--global` for every project).
+- **Codex CLI**: `codex mcp add prompt-tree --url http://127.0.0.1:8787/mcp`, or in `~/.codex/config.toml`: `[mcp_servers.prompt-tree]` with `url = "http://127.0.0.1:8787/mcp"`.
+- **Gemini CLI**: `gemini mcp add --transport http prompt-tree http://127.0.0.1:8787/mcp`, or in `.gemini/settings.json`: `{"mcpServers": {"prompt-tree": {"httpUrl": "http://127.0.0.1:8787/mcp"}}}`.
+
+What the agent gets:
+
+- Tools to list conversations, search every card, read a conversation's outline, read one card as the model sees it (goal, summary start, pins, its path, and which turns are left out), read the output document, and read the decision record (chosen and rejected branches with their reasons, and the open questions).
+  The outline and search show which cards are chosen or rejected.
+  Results are short by default and say how to read more.
+- **ask_in_branch**: the agent names a card and a question, and prompt-tree answers it in a new branch from that card, with your configured model (one model call; demo mode uses the demo answers).
+  The model gets exactly what that card would send (goal, pins, left-out turns, summary start), so the agent explores a side question without filling its own context.
+  The branch is saved in your tree with a small robot mark, and an open prompt-tree tab shows it at once.
+- Every result links to the card in prompt-tree (`http://localhost:5173/?conversation=...&card=...`), so you can open a branch from the terminal, read it and continue it by hand.
+- Each card and each conversation outline as a resource, so you can attach a card with an @-mention (`@prompt-tree:` in Claude Code).
+- A `handoff` prompt that brings a conversation into the session, built by the same hand-off as Send to coding agent.
+  It is a slash command: `/mcp__prompt-tree__handoff latest 2,1.3 "Plan the change"` in Claude Code, `/prompt-tree:handoff` in opencode, `/handoff` in Gemini CLI.
+  Its arguments are the conversation (id, words of its title, or `latest`), the cards (default: all), and an instruction.
+
+Only programs on your own machine can reach it: the server listens on 127.0.0.1, and a request from a web page (a foreign `Origin` or `Host`) is refused.
+
 ### Import your ChatGPT or Claude history
 
 **Import chats**, under New conversation in the sidebar, brings in a data export from ChatGPT, Claude or Open WebUI.
@@ -252,6 +279,10 @@ Alt+N starts a new conversation from anywhere in the app.
 ## Privacy
 
 - The server listens only on 127.0.0.1, so other machines cannot reach it.
+- It also refuses any request whose `Host` or `Origin` is not localhost, so a page of another site cannot read your conversations or start a model call.
+  For the same reason the app opens only on this machine: a phone that reaches Vite through `--host` is refused.
+  To use it from your own phone or another device on purpose, set `PROMPT_TREE_ALLOWED_HOSTS` to a comma-separated list of the names or addresses you open it at (for example `192.168.1.20,my-laptop.tail1234.ts.net`).
+  It is empty by default, and the server itself still listens only on 127.0.0.1, so the device reaches it through Vite started with `--host` (`pnpm dev:server` and `pnpm dev:web --host`) or a Tailscale proxy.
 - Your keys stay in your environment or `.env` on your machine and are sent only to the provider you configured.
 - Conversations are JSON files on your disk: in the per-user folder above when started with `npx`, or in the clone's `data/conversations` with `pnpm dev`; demo mode uses a `demo` folder next to it.
 - An imported export is read in the browser; nothing of it leaves your machine.

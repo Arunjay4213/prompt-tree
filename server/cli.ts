@@ -184,6 +184,7 @@ async function main(): Promise<void> {
       break;
   }
   console.log(`  Conversations are saved in ${CONVERSATIONS_DIR}`);
+  console.log(`  Coding agents connect over MCP at ${url}/mcp (see the README).`);
   console.log("  Press Ctrl+C to stop.");
   console.log("");
 
