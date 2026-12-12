@@ -5,6 +5,7 @@ import { CompareDialog } from "./components/Compare";
 import { ConflictBar } from "./components/ConflictBar";
 import { ContextDialog } from "./components/context/ContextDialog";
 import { PinDialog } from "./components/context/PinDialog";
+import { ExplorationBar, SendBackDialog } from "./components/Exploration";
 import { HandoffBar } from "./components/Handoff";
 import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
@@ -12,6 +13,7 @@ import { StartBox } from "./components/StartBox";
 import { TopBar } from "./components/TopBar";
 import { useLayout } from "./components/layout";
 import { Button, Label, Skeleton, TipProvider, Toast } from "./components/ui";
+import { watchExplorations } from "./explorations";
 import { boot, flushSavesOnHide, leavingLosesWork, newConversation, retryOpen, selectOpenConversation, useStore } from "./store";
 import * as tree from "./tree";
 
@@ -19,6 +21,7 @@ export function App() {
   const layout = useLayout();
   useEffect(() => {
     void boot();
+    void watchExplorations();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN") {
         e.preventDefault();
@@ -55,6 +58,7 @@ export function App() {
           <TopBar />
           <ConflictBar />
           <HandoffBar />
+          <ExplorationBar />
           <div className="relative min-h-0 flex-1">
             <CenterView />
             {layout === "compact" && <RightPanel />}
@@ -66,6 +70,7 @@ export function App() {
       <CompareDialog />
       <ContextDialog />
       <PinDialog />
+      <SendBackDialog />
     </TipProvider>
   );
 }

@@ -31,6 +31,7 @@ import { publishTreeEvent } from "./events";
 import { completeAnswer, DEFAULT_MODEL, MODELS, routeModel } from "./model";
 import { cardAddress, pageAddress } from "./page";
 import { listConversations, readConversation, updateConversation } from "./store";
+import { registerExplorationTools, withDelivery } from "./mcpExplorations";
 
 export const MCP_PATH = "/mcp";
 
@@ -45,6 +46,7 @@ const INSTRUCTIONS = [
   "Use it when the person refers to something they worked out, decided or discussed in prompt-tree, or to explore a side question without filling your own context (ask_in_branch).",
   "Start with list_conversations or search_tree, then read_outline to see the cards, then read_branch for the full text of one card.",
   "Before planning work from a conversation, read_decisions gives what the person chose and rejected, with reasons, and the open questions.",
+  "When you would list options for the person to choose between, call open_exploration instead of writing them in your reply, then wait_for_decision until they answer; list_explorations shows explorations still waiting.",
 ].join(" ");
 
 // " · <address>": the web address that opens the person's prompt-tree at this conversation (and card),
@@ -561,6 +563,20 @@ function buildServer(): McpServer {
     },
   );
 
+  // The agent brings you in: open_exploration, wait_for_decision, end_exploration, list_explorations.
+  registerExplorationTools(server, {
+    clientName: (meta) => clientName(meta, server.server.getClientVersion()?.name),
+    findCard: async (convRef, cardRef) => {
+      const found = await findConversation(convRef);
+      if (found.kind === "not_found") return found;
+      const card = findCard(found.value, cardRef);
+      if (card.kind === "not_found") return card;
+      const turn = tree.sideQuestionTurn(card.value, null);
+      if (!turn) return { kind: "not_found", reason: `Card ${cardName(tree.pathNumbers(found.value), card.value)} has no answered message to branch from yet.` };
+      return { kind: "found", conversationId: found.value.id, threadId: card.value.id, turnId: turn.id };
+    },
+  });
+
   // Resources: each conversation's outline and each card, so an agent's @-mention can attach them.
   server.registerResource(
     "outline",
@@ -664,5 +680,5 @@ const EXTRA_HOSTS = (process.env.PROMPT_TREE_ALLOWED_HOSTS ?? "")
   .filter((host) => host !== "");
 
 export function mountMcp(app: Hono): void {
-  app.all(MCP_PATH, (c) => refuseNonLocal(c.req.raw) ?? handler.fetch(c.req.raw));
+  app.all(MCP_PATH, (c) => refuseNonLocal(c.req.raw) ?? withDelivery(c.req.raw, () => handler.fetch(c.req.raw)));
 }

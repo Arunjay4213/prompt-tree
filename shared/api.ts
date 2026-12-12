@@ -68,7 +68,9 @@ export type Thread = {
 //        it was added to and `savedAt` the `updatedAt` it was saved as. An open tab uses the two to
 //        tell that the versions it missed only added such branches. `client` is the agent's own name
 //        (for example "claude-code" or "opencode"), or null when it did not say.
-export type AskedBy = { kind: "agent"; client: string | null; basedOn: number; savedAt: number };
+export type AskedBy = { kind: "agent"; client: string | null; basedOn: number; savedAt: number; exploration?: string };
+// exploration: set when the agent wrote the card itself to bring the person into a decision (the MCP
+// tool open_exploration; see "The agent brings you in" at the end): the id of that exploration.
 
 // A clip is something the user picked for the final output.
 // "answer" means the whole answer of a turn (text is read from the turn when shown).
@@ -310,4 +312,58 @@ export type FileHandoffResult = { path: string; relativePath: string; directory:
 // GET /api/events streams Server-Sent Events, one `data: <JSON TreeEvent>` line each, so an open tab
 // learns at once that a coding agent added a branch. A tab that missed an event (asleep, or not yet
 // connected) learns it from the 409 of its next save.
-export type TreeEvent = { type: "agent_branch"; conversationId: string; updatedAt: number; threadId: string; title: string; client: string | null };
+export type TreeEvent =
+  | { type: "agent_branch"; conversationId: string; updatedAt: number; threadId: string; title: string; client: string | null }
+  | { type: "exploration"; exploration: Exploration };
+
+// ---------- The agent brings you in (explorations) ----------
+//
+// A coding agent opens an exploration with the MCP tool open_exploration when a decision belongs to
+// the person: prompt-tree writes a card with the question and one branch card per option, then the
+// agent waits (wait_for_decision) until the person sends their decision back from the tree.
+// The exploration's own record (who is waiting, what was sent and taken, who ended it) lives on the
+// server next to the conversations, never inside the conversation, because the tab owns the conversation.
+//
+// GET  /api/explorations                 -> Exploration[]   (newest first)
+// POST /api/explorations/:id/send        body: ExplorationSendRequest -> Exploration   (409 when ended)
+// POST /api/explorations/:id/end         -> Exploration
+// Every change is also sent to open tabs on GET /api/events as { type: "exploration", exploration }.
+
+// open:  the agent can still get a decision.
+// ended: either side ended it; nothing more is sent or taken. `note` is the ender's optional last word.
+export type ExplorationStatus = { kind: "open" } | { kind: "ended"; by: "person" | "agent"; at: number; note: string };
+
+// Whether an agent is waiting for the decision, from facts the server records:
+// not_started: no wait_for_decision call has come in yet.
+// waiting:     a wait_for_decision call is open right now (or ended at its time limit less than
+//              WAIT_GRACE_MS ago, because that result tells the agent to call again at once).
+// left:        the last wait_for_decision call ended at `at` (it took a decision, timed out, or its
+//              connection closed) and no call is open now.
+export type AgentPresence = { kind: "not_started" } | { kind: "waiting"; since: number } | { kind: "left"; at: number };
+
+// What happened to one decision the person sent:
+// sent: the server holds it for the next wait_for_decision call.
+// seen: a waiting call took it at `at` and delivered it to the agent. A take whose connection closed
+//       before the answer was written is undone, so `seen` is never shown for a decision not delivered.
+export type SendStatus = { kind: "sent" } | { kind: "seen"; at: number };
+
+// `text` is exactly what the agent receives (built in the tab by tree.explorationSendText and shown
+// to the person before sending).
+export type DecisionSend = { id: string; sentAt: number; text: string; status: SendStatus };
+
+export type Exploration = {
+  id: string;
+  conversationId: string;
+  cardId: string; // the card that holds the question; the options branch from it
+  question: string;
+  client: string | null; // the agent's own name, when it said
+  createdAt: number;
+  status: ExplorationStatus;
+  presence: AgentPresence;
+  sends: DecisionSend[]; // oldest first
+  seq: number; // grows with every view the server builds, so a tab keeps the newest when replies and events cross
+};
+
+export type ExplorationSendRequest = { text: string };
+
+export const WAIT_GRACE_MS = 15_000;
