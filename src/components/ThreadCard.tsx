@@ -23,6 +23,7 @@ import {
 import { plainPreview, plural, promptPreview } from "../text";
 import * as tree from "../tree";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
+import { CardContextMarks, LongPathNote } from "./context/ContextMarks";
 import { CheckMark, IconButton, LabelSm, LiveDot, Tip } from "./ui";
 
 // How a card relates to the selected card. The path back to the root is what the model sees.
@@ -156,11 +157,13 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
                 excerpts={clips.filter((c) => c.kind === "excerpt" && c.turnId === turn.id).length}
               />
             ))}
+            <LongPathNote threadId={thread.id} />
           </div>
         )}
       </div>
       {height !== null && (
         <OverviewFace
+          threadId={threadId}
           pathNumber={pathNumber}
           title={title}
           clipCount={clips.length}
@@ -212,6 +215,7 @@ function CardHeader({
         </span>
       )}
       {folded && tree.threadInFlight(thread) && <LiveDot />}
+      <CardContextMarks threadId={thread.id} />
       {kind === "turns" && pick === "off" && <LabelSm className="num shrink-0">{thread.turns.length}</LabelSm>}
       {branch.pick !== "none" && (
         <Tip content={branch.pick === "pick" ? `Selects this card and the ${plural(branch.count, "card")} below it` : `Unselects this card and the ${plural(branch.count, "card")} below it`}>
@@ -433,6 +437,7 @@ function StreamingTail({ answer }: { answer: string }) {
 // Below the overview zoom the card shows its title in large type instead of its turns. The face
 // is drawn at screen size and scaled up by 1 / zoom, so the title reads like 13px on screen.
 const OverviewFace = memo(function OverviewFace({
+  threadId,
   pathNumber,
   title,
   clipCount,
@@ -441,6 +446,7 @@ const OverviewFace = memo(function OverviewFace({
   innerHeight,
   pick,
 }: {
+  threadId: string;
   pathNumber: string;
   title: string;
   clipCount: number;
@@ -477,6 +483,7 @@ const OverviewFace = memo(function OverviewFace({
         </span>
       )}
       {live && <LiveDot />}
+      <CardContextMarks threadId={threadId} />
     </>
   );
   return (

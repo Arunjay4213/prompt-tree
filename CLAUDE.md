@@ -71,7 +71,20 @@ The messages sent for a new turn in thread T: walk from T up through `parent` li
 For each ancestor thread, include its turns up to and including the turn the child branched from.
 Then T's own earlier turns, then the new prompt.
 Only turns that are `complete`, `truncated`, or `stopped` with text are included.
-Sibling branches never appear.
+Sibling branches never appear, except as pins (see "Context control").
+
+### Context control
+
+- `contextPlan` in `src/tree.ts` is the one function that decides what a message sends. `buildRequest` uses it for every turn, and the context view shows its items. Never build a request for a turn any other way.
+- The request is: an optional `system` text, then the path's questions and answers, then the new prompt. The system text holds, in this order and separated by `---`: the conversation's goal, the summary the path starts from, and the pins. With none of these there is no system text, exactly as before.
+- **Context view**: the `Context` button at the right of the thread header's first row (with the rough token count of the next message) opens a dialog that lists every item: the goal, the summary, the pins, then every turn on the path with its state (`sent`, `left_out`, `no_answer`) and a rough token count (characters / 4, always written as "about"), and the total.
+- **Leave out**: a turn on the path can be left out of the card's context and brought back (`Thread.excluded`). It applies to messages sent from that card only, not to its branches. A card with left-out turns shows a crossed-out eye and the count in its header.
+- **Pins** ("Use in branch"): an answer or a selected excerpt is pinned to another card (`Thread.pins`) without changing the tree. It is sent in the system text inside a `<pinned from="branch 2 (Title), message 1">` block with the question it answered. An answer pin reads the live answer; a pin whose answer was deleted shows as not sent. A card that already has the turn on its path, or the same pin, cannot take it. A card with pins shows a pin and the count.
+- **Goal** (`Conversation.goal`): one short text per conversation, set in the context view. Every request from every branch and Combine receive it. Empty by default.
+- **Clean branch from a summary**: from the context view (or a card's long-path note). The dialog first shows the exact summary request and its size; it runs only when the person presses Write summary. The written summary is editable; Start branch creates an empty branch after the card's last turn with `start: { kind: "summary" }`, which replaces everything above it in the context (`contextPath`). That branch is kept while empty, its card shows a summary mark, its Thread tab shows the summary at the top with a link to the summarised card, and the canvas path highlight stops at it.
+- **Long path note**: a card whose next message would send at least `LONG_CONTEXT_TOKENS` (32,000) rough tokens shows a quiet note at its bottom with Start clean. The number comes from NoLiMa (Modarressi et al., 2025): most tested models scored under half their short-context score at 32K tokens.
+- The flow is the named state `ContextPanel` in `src/store.ts` (`closed`, `context`, `summary_confirm`, `summary_writing`, `summary_editing`, `summary_failed`), and "Use in branch" is `PinPicker` (`closed`, `choosing`); every step is a named function.
+- **Move to a new branch** copies the card's left-out turns and pins to the new card, so every turn keeps its context. **Merge into parent** is refused for a card with left-out turns, pins, or a summary start.
 
 ### Identity of a branch
 
@@ -109,7 +122,8 @@ The numbers are computed from the tree, never stored.
      When the question equals the sample's Ask each question, the sample's recorded prompts instead.
   3. A message equal to a prompt in the sample (trimmed, any case, whitespace collapsed): that turn's recorded answer.
   4. A message that names one of the sample's options (the titles of the branches that leave from the sample's first turn, any case): that branch's first answer.
-  5. Anything else: a short sample answer that says it is one, with three options under headings, a list and a code block.
+  5. A summary request ("Clean branch from a summary"): a summary put together from the transcript, each question's first line and each answer's first sentence, that says it was put together this way.
+  6. Anything else: a short sample answer that says it is one, with three options under headings, a list and a code block.
      Its options show when the question asked for options, and Ask each shows when a follow-up says "each"; the answer's second sentence tells the visitor so.
 - Turns in the sample name the real model that wrote them (for example `openai:gpt-6-luna`).
   Their label shows it, and new messages and retries use a demo model.
@@ -130,7 +144,7 @@ The numbers are computed from the tree, never stored.
 - A revealed card ends up clear of the minimap and the zoom controls. While the selected card grows with a streaming answer, the view follows its bottom edge until the user moves the view.
 - The tree grows left to right. Positions always come from the layout function. Cards are not draggable. The canvas pans and zooms.
 - A branch card is placed so that its header lines up with the turn it leaves from whenever there is room, so the first branch of a turn connects with a straight line. Later branches stack below without overlap.
-- Selecting a card marks it and the path of cards and edges back to the root. That path is exactly the context the model sees.
+- Selecting a card marks it and the path of cards and edges back to the root, or back to the card that starts from a summary. That path is exactly the context the model sees.
 - Below about 55% zoom the turn text is unreadable, so each card shows its title in large type instead (same card size, so nothing moves).
 - Opening a conversation shows the whole tree from its top left corner, at the largest zoom up to 0.8 that fits it (never below 0.35), so the tree is usable on a narrow canvas without pressing Fit view. After that the view is never refit unless the user presses Fit view.
 - The minimap is shown only while some card is outside the view, and never in the compact layout.
@@ -154,7 +168,7 @@ The numbers are computed from the tree, never stored.
 - **Branch per option**: when an answer contains a set of options (two to eight headings of the same level; or else its first top-level list of two to eight items, but only when that list is numbered or every item starts with a bold name; a plain bulleted list of sentences is not a set of options), the options are listed under the answer. Choosing one creates a branch after that turn, titled with the option (a user title, never replaced automatically), whose draft starts with the option quoted. "Branch all" creates one branch per option and selects the first. An option that already has its branch is shown as a link to it instead.
   Headings or list items count as options only when the message that produced the answer asked for alternatives (`askedForAlternatives`: it names options, alternatives, ways, ideas, approaches and similar words).
   Otherwise they are sections of one answer: no "Branch per option" row and no Ask each from that answer, except when the text being typed asks about each of them (see Ask each).
-- Selecting text inside an answer offers "Add to output" (an excerpt clip) and "Branch with selection" (a new branch whose prompt box starts with the selection as a quote).
+- Selecting text inside an answer offers "Add to output" (an excerpt clip), "Branch with selection" (a new branch whose prompt box starts with the selection as a quote), and "Use in branch" (pins the excerpt to another card).
 - A branch's Thread tab shows the whole conversation it sees, ancestors first, in full.
   Earlier messages from ancestors can only be read, copied and collected; a clip taken from one belongs to the card that owns that message, not to the open branch.
 - An excerpt keeps its markdown (bold, lists, code blocks with their language) and never includes interface text such as a code block's language label.
