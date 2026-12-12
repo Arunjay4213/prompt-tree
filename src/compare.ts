@@ -171,7 +171,9 @@ export type TableOption = { threadId: string; number: string; title: string; tex
 export function tableOptions(conv: Conversation, turnId: string, set: SiblingSet): TableOption[] {
   const numbers = tree.pathNumbers(conv);
   return tree.comparableSiblings(conv, turnId, set).map(({ thread, turn }) => {
-    const turns = thread.parent?.turnId === turnId ? thread.turns.filter(tree.canBranchFrom) : [turn];
+    // A turn the person left out of that card's context is left out here too.
+    const excluded = new Set(thread.excluded ?? []);
+    const turns = (thread.parent?.turnId === turnId ? thread.turns.filter(tree.canBranchFrom) : [turn]).filter((t) => !excluded.has(t.id));
     return {
       threadId: thread.id,
       number: numbers[thread.id] ?? "?",
@@ -184,8 +186,10 @@ export function tableOptions(conv: Conversation, turnId: string, set: SiblingSet
   });
 }
 
-function optionsBlock(question: string, options: TableOption[]): string {
+// The conversation goal, when set, goes first, as with Combine.
+function optionsBlock(question: string, options: TableOption[], goal: string): string {
   return [
+    ...(goal.trim() !== "" ? [`The person's goal for this conversation, which the comparison should serve:\n${goal.trim()}`] : []),
     `The question these options answer:\n${question}`,
     `${OPTIONS_HEADER}\n\n${options.map((o, i) => `### Option ${i + 1}: ${o.title}\n\n${o.text}`).join("\n\n")}`,
   ].join("\n\n---\n\n");
@@ -196,12 +200,12 @@ export function tableQuestion(conv: Conversation, turnId: string): string {
   return promptPreview(tree.findTurn(conv, turnId)?.turn.prompt ?? "").trim();
 }
 
-export function criteriaMessage(question: string, options: TableOption[]): string {
-  return optionsBlock(question, options);
+export function criteriaMessage(question: string, options: TableOption[], goal: string): string {
+  return optionsBlock(question, options, goal);
 }
 
-export function tableMessage(question: string, options: TableOption[], criteria: string[]): string {
-  return [optionsBlock(question, options), `${CRITERIA_HEADER}\n${criteria.map((c, i) => `${i + 1}. ${c}`).join("\n")}`].join("\n\n---\n\n");
+export function tableMessage(question: string, options: TableOption[], criteria: string[], goal: string): string {
+  return [optionsBlock(question, options, goal), `${CRITERIA_HEADER}\n${criteria.map((c, i) => `${i + 1}. ${c}`).join("\n")}`].join("\n\n---\n\n");
 }
 
 function parseJson(reply: string): unknown {
