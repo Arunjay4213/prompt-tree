@@ -3,7 +3,7 @@
 // Ports, edges and the card position are drawn by the canvas; the card only draws its face.
 
 import { useViewportStore } from "@xyflow/react";
-import { Check, ChevronDown, GitBranch, Paperclip, X } from "lucide-react";
+import { Bot, Check, ChevronDown, GitBranch, Paperclip, X } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -22,6 +22,7 @@ import {
 } from "../store";
 import { plainPreview, plural, promptPreview } from "../text";
 import * as tree from "../tree";
+import { AgentMark } from "./AgentMark";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
 import { CardContextMarks, LongPathNote } from "./context/ContextMarks";
 import { CheckMark, IconButton, LabelSm, LiveDot, Tip } from "./ui";
@@ -173,6 +174,7 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
           live={tree.threadInFlight(thread)}
           innerHeight={height - 2}
           pick={pick}
+          askedByAgent={thread.askedBy !== undefined}
           decision={tree.decisionOf(thread).kind}
         />
       )}
@@ -204,6 +206,7 @@ function CardHeader({
     >
       {pick !== "off" && <CheckMark checked={pick === "picked"} />}
       <LabelSm className="num shrink-0">{pathNumber}</LabelSm>
+      <AgentMark thread={thread} />
       {kind === "empty" && thread.title.trim() === "" ? (
         <LabelSm className="min-w-0 flex-1 truncate text-muted">New branch</LabelSm>
       ) : (
@@ -456,6 +459,7 @@ const OverviewFace = memo(function OverviewFace({
   live,
   innerHeight,
   pick,
+  askedByAgent,
   decision,
 }: {
   threadId: string;
@@ -466,6 +470,7 @@ const OverviewFace = memo(function OverviewFace({
   live: boolean;
   innerHeight: number;
   pick: Pick;
+  askedByAgent: boolean;
   decision: BranchDecision["kind"];
 }) {
   const zoom = useViewportStore((s) => zoomBucket(s.transform[2]));
@@ -479,7 +484,7 @@ const OverviewFace = memo(function OverviewFace({
   // and the clip mark, the live dot and the select-mode check box take about 32, 14 and 24px with their gaps.
   const rowWidth = (tree.CARD_WIDTH - 2) * zoom - 24;
   const wordFits =
-    (pathNumber.length + plural(turnCount, "turn").length) * 7.1 + 16 + (clipCount > 0 ? 32 : 0) + (live ? 14 : 0) + (pick !== "off" ? 24 : 0) <= rowWidth;
+    (pathNumber.length + plural(turnCount, "turn").length) * 7.1 + 16 + (clipCount > 0 ? 32 : 0) + (live ? 14 : 0) + (pick !== "off" ? 24 : 0) + (askedByAgent ? 20 : 0) <= rowWidth;
   const turnLabel = wordFits ? plural(turnCount, "turn") : String(turnCount);
   const box = {
     width: (tree.CARD_WIDTH - 2) * zoom,
@@ -508,6 +513,7 @@ const OverviewFace = memo(function OverviewFace({
           <div className="flex h-[15px] items-center gap-2">
             {pick !== "off" && <CheckMark checked={pick === "picked"} />}
             <span className="num shrink-0 text-[11px] leading-[15px] text-faint uppercase">{pathNumber}</span>
+            {askedByAgent && <Bot size={12} strokeWidth={1.5} className="shrink-0 text-muted" />}
             <span className="flex-1" />
             {marks}
             {turnCount > 0 && <span className="num shrink-0 text-[11px] leading-[15px] text-faint uppercase">{turnLabel}</span>}
@@ -525,6 +531,7 @@ const OverviewFace = memo(function OverviewFace({
           <span className="num shrink-0 text-[11px] text-faint uppercase" style={{ lineHeight: `${inlineLine}px` }}>
             {pathNumber}
           </span>
+          {askedByAgent && <Bot size={12} strokeWidth={1.5} className="shrink-0 text-muted" />}
           <span
             className="min-w-0 flex-1 truncate font-medium tracking-[-0.005em] text-fg"
             style={{ fontSize: Math.min(13, inlineLine / 1.3), lineHeight: `${inlineLine}px` }}

@@ -34,7 +34,7 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - `src/tree.ts` holds all tree logic as pure functions over `Conversation`.
 - `src/store.ts` holds the state, the streaming, and the saving.
 - `src/deliver.ts` holds the prompt of the split into points and the tree exports (Markdown, JSON Canvas), as pure functions.
-- The web app owns the conversation state. It saves the whole conversation with `PUT` after changes. The server never edits a conversation.
+- The web app owns the conversation state. It saves the whole conversation with `PUT` after changes. The server never edits a conversation, with one exception: a coding agent's side question (see "Coding agents ask the tree").
 
 ## Engineering rules
 
@@ -235,6 +235,20 @@ The numbers are computed from the tree, never stored.
 - Claude Code (`POST /api/handoff/file`): the server writes `.prompt-tree/context-<date-time>.md` inside the typed folder (absolute or `~/`, must exist, never created), creates only that folder and file, never overwrites (a taken name gets a number), and appends `.prompt-tree/` to the project's `.gitignore` only when the person ticks the box. The command is `cd <folder> && claude "$(cat <file>)"`, or, above 100,000 bytes (one shell argument is limited to 128 KiB on Linux), a prompt that asks Claude Code to read the file.
 - The project folder is remembered in the browser. Failures show the server's reason (not configured, not reachable, wrong password, folder missing).
 
+### Coding agents ask the tree (MCP)
+
+- `server/mcp.ts` serves MCP over Streamable HTTP at `POST /mcp` with the official SDK (`@modelcontextprotocol/server`, `createMcpHandler`, a fresh `McpServer` per request, 2026-07-28 clients and 2025-era clients both work).
+- Security: the server binds to 127.0.0.1 (unchanged). `/mcp` and every `/api` route refuse, with 403, a `Host` that is not localhost (DNS rebinding) and an `Origin` that is not localhost (a page of another site, including a `text/plain` POST the browser sends without a preflight) (`refuseNonLocal` in `server/mcp.ts`). The page works through Vite's proxy (it rewrites Host to the server's) and from the built app; a phone through `vite --host` is refused, because its Origin is a network address, unless the person lists that name in `PROMPT_TREE_ALLOWED_HOSTS` (comma separated, empty by default), which adds it to both checks. `/mcp` answers GET and DELETE with 405.
+- Every result is built by the web app's own pure functions in `src/tree.ts`, never a copy: a card reads as the items of `contextPlan` (goal, summary start, pins, path turns, left-out turns named but not written), the outline walks `branchCards` and `pathNumbers`, the output is `handoffOutput`, the `handoff` prompt is `handoffDocument`, and a side question's context is `buildMessages`. The server's tsconfig has the DOM lib for types only, because `src/text.ts` also holds browser helpers.
+- Tools: `list_conversations`, `search_tree`, `read_outline`, `read_branch`, `read_output`, `read_decisions` (`decisionRecordMarkdown`) (read only), and `ask_in_branch` (the one write). The outline and search show a card's state (chosen or rejected, with the reason). Long results are cut at 8000 characters with the offset that reads on. A conversation is named by id, by words of its title when only one title has them, or `latest`; a card by its path number or id.
+- Resources `prompt-tree://conversations/<id>/outline` and `prompt-tree://conversations/<id>/cards/<thread id>`; prompt `handoff` (conversation, cards, instruction).
+- Every result links to the card: `<page>/?conversation=<id>&card=<thread id>`. The page address is the origin the last tab sent with `GET /api/events?page=<origin>` (through Vite's proxy the Host header is the server's), else `WEB_PORT` (default 5173) in dev or the server's own port when it serves the built app (`server/page.ts`). On load the app opens a linked card, selects it, and removes the query (`openLinkedCard` in `src/store.ts`).
+- What the server may write, and why: `ask_in_branch` adds one new branch, holding one answered turn, after a message of an existing card, and nothing else. It is the only way a coding agent can explore a side question in the person's tree without the browser, and adding a branch never changes anything the person wrote.
+  - The model call runs first, without any lock. Then `updateConversation` in `server/store.ts` re-reads the stored file under the same lock as saves, checks the message still exists, adds the branch (`sideQuestionBranch` and `answerSideQuestion` in `src/tree.ts`), and writes it with a new `updatedAt`.
+  - The branch takes over the card's left-out turns (those on its path) and its pins, and its request is `buildRequest`, so the model gets exactly what the app sends when the question is asked on that card: the goal, a summary start, the pins, and the path without the left-out turns. Nothing is saved when the call fails, is cancelled, or the card was removed meanwhile.
+  - The branch is marked `askedBy: { kind: "agent", client, basedOn, savedAt }` (`basedOn` is the stored version it was added to, `savedAt` the version it made). The card shows a robot mark (`AgentMark`) with the agent's name in its tooltip.
+  - An open tab never loses edits: the server sends a `TreeEvent` on `GET /api/events`, and the tab adds the branch to its own copy (`adoptAgentBranches`), inside its save chain, when every stored version since the one it is based on is such an addition (`agentBranchesSince` follows `savedAt` back to `basedOn`). The tab's unsaved changes stay and are saved on the new base. A tab that missed the event gets 409 on its next save and adopts the same way before saving again. A version from another tab in between still shows the conflict bar, as before.
+
 ### Rules that keep the tree valid
 
 - Several threads may have a turn in flight at once. One thread has at most one.
@@ -252,6 +266,7 @@ The numbers are computed from the tree, never stored.
 ### Saving and two tabs
 
 - Every save says which stored version it is based on (`X-Base-Version`). The server refuses a save based on an old version with 409.
+- A 409 caused only by branches a coding agent added is not a conflict: the tab adds them and saves again (see "Coding agents ask the tree").
 - A refused save puts the conversation into a named conflict state: saving stops, and a bar offers "Load the other version" or "Keep this tab's version" (or "Keep it" / "Close it" when it was deleted elsewhere). Nothing is ever overwritten silently.
 - A save that fails for another reason is retried every 5 seconds until it works. Pending saves are flushed when the page is hidden.
 - A tab that only reads a conversation never saves it. Repairs made on load (an interrupted turn shown as stopped) are not written back.
