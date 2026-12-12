@@ -12,6 +12,8 @@ import {
   useStore,
 } from "../store";
 import { useLayout } from "./layout";
+import { ImportChats } from "./ImportChats";
+import { SOURCE_LABEL } from "../importChats";
 import { relativeTime } from "../text";
 import * as tree from "../tree";
 import { Button, ConfirmDialog, IconButton, Label, LabelSm, LiveDot, Skeleton, Tip } from "./ui";
@@ -81,6 +83,7 @@ export function Sidebar() {
               }}>
               New conversation
             </Button>
+            <ImportChats />
           </div>
           <div className="shrink-0 px-4 pb-2">
             <Label>Conversations</Label>
@@ -180,7 +183,7 @@ const ListedRow = memo(function ListedRow({
   now,
   onAskDelete,
 }: {
-  summary: { id: string; title: string; updatedAt: number };
+  summary: { id: string; title: string; updatedAt: number; imported?: keyof typeof SOURCE_LABEL };
   active: boolean;
   now: number;
   onAskDelete: (id: string, title: string) => void;
@@ -195,7 +198,7 @@ const ListedRow = memo(function ListedRow({
     <Row
       id={summary.id}
       title={title}
-      meta={relativeTime(summary.updatedAt, now)}
+      meta={summary.imported ? `${SOURCE_LABEL[summary.imported]} · ${relativeTime(summary.updatedAt, now)}` : relativeTime(summary.updatedAt, now)}
       alert={alert}
       live={live}
       active={active}

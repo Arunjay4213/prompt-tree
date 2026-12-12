@@ -44,6 +44,7 @@ const INSTRUCTIONS = [
   "A card only knows the turns on its own path back to the first question, never its sibling branches.",
   "Use it when the person refers to something they worked out, decided or discussed in prompt-tree, or to explore a side question without filling your own context (ask_in_branch).",
   "Start with list_conversations or search_tree, then read_outline to see the cards, then read_branch for the full text of one card.",
+  "Before planning work from a conversation, read_decisions gives what the person chose and rejected, with reasons, and the open questions.",
 ].join(" ");
 
 // " · <address>": the web address that opens the person's prompt-tree at this conversation (and card),
@@ -103,6 +104,13 @@ function findCard(conv: Conversation, ref: string): Found<Thread> {
   const byNumber = conv.threads.find((t) => numbers[t.id] === number);
   if (byNumber) return { kind: "found", value: byNumber };
   return { kind: "not_found", reason: `"${tree.conversationTitle(conv)}" has no card "${ref}". Call read_outline to see its cards.` };
+}
+
+// " · chosen: <reason>" or " · rejected: <reason>", the state the person gave the branch; "" while open.
+function decisionNote(thread: Thread): string {
+  const d = tree.decisionOf(thread);
+  if (d.kind === "open") return "";
+  return ` · ${d.kind}${d.reason.trim() === "" ? "" : `: ${oneLine(d.reason, 160)}`}`;
 }
 
 // `2 "Trains"`, or `ROOT "Trip to Lisbon"`.
@@ -187,7 +195,7 @@ function outline(conv: Conversation, withQuestions: boolean): string {
   const lines = [
     `"${tree.conversationTitle(conv)}" (conversation ${conv.id}): ${plural(ids.length, "card")}, ${plural(tree.turnCount(conv), "turn")}; ${outputSummary(conv)}.`,
     appLine(),
-    "Each line: card number, title, turns, where it branches from, card id, and the link that opens the card in prompt-tree. Indented cards branch from the card above them.",
+    "Each line: card number, title, turns, where it branches from, chosen or rejected with the person's reason (open cards say nothing), card id, and the link that opens the card in prompt-tree. Indented cards branch from the card above them.",
     "",
   ];
   for (const id of ids) {
@@ -201,7 +209,7 @@ function outline(conv: Conversation, withQuestions: boolean): string {
       from = ` · from ${parent ? (numbers[parent.id] ?? "?") : "?"} message ${at}`;
     }
     const agent = thread.askedBy ? ` · asked by ${thread.askedBy.client ?? "a coding agent"}` : "";
-    lines.push(`${"  ".repeat(depth)}${cardName(numbers, thread)} · ${plural(thread.turns.length, "turn")}${from}${agent} · id ${id}${link(conv, thread)}`);
+    lines.push(`${"  ".repeat(depth)}${cardName(numbers, thread)} · ${plural(thread.turns.length, "turn")}${from}${decisionNote(thread)}${agent} · id ${id}${link(conv, thread)}`);
     if (withQuestions) {
       thread.turns.forEach((turn, i) => lines.push(`${"  ".repeat(depth + 1)}${i + 1}. ${oneLine(turn.prompt, 120)}`));
     }
@@ -418,7 +426,7 @@ function buildServer(): McpServer {
           lines.push(`${lines.length > 0 ? "\n" : ""}Conversation "${tree.conversationTitle(hit.conv)}" (id ${hit.conv.id}):`);
         }
         const where = hit.field === "title" ? "card title" : `message ${hit.message} ${hit.field}`;
-        lines.push(`- card ${cardName(numbers, hit.thread)}, ${where}${link(hit.conv, hit.thread)}\n  ${excerpt(hit)}`);
+        lines.push(`- card ${cardName(numbers, hit.thread)}${decisionNote(hit.thread)}, ${where}${link(hit.conv, hit.thread)}\n  ${excerpt(hit)}`);
       }
       const how = mode === "words" ? "every word of " : "";
       const more = hits.length > shown.length ? ` (showing ${shown.length}; pass a larger limit for more)` : "";
@@ -489,6 +497,29 @@ function buildServer(): McpServer {
       if (output.kind === "none") return text(`${name} has no output yet: nothing was collected or combined. Use read_outline and read_branch instead.`);
       const head = output.kind === "combined" ? `The combined output document of ${name}:` : `${name} has ${plural(output.count, "collected part")}, not combined into one document yet:`;
       return text(page(`${head}\n\n${output.text}`, offset ?? 0, max_chars ?? DEFAULT_MAX_CHARS));
+    },
+  );
+
+  server.registerTool(
+    "read_decisions",
+    {
+      title: "Read the decision record",
+      description:
+        "Read what the person decided in one prompt-tree conversation: the branches they marked chosen and rejected, each with their reason, " +
+        "and the open questions (branches still open that are not on the way to a chosen one). " +
+        "Read this before planning work from a conversation: follow the decisions, never bring back a rejected option, and ask the person about open questions instead of guessing.",
+      inputSchema: z.object({ conversation: conversationArg }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ conversation }) => {
+      const found = await findConversation(conversation);
+      if (found.kind === "not_found") return failure(found.reason);
+      const conv = found.value;
+      const open = cardAddress(conv.id);
+      const name = `"${tree.conversationTitle(conv)}"${open === null ? "" : ` (open it: ${open})`}`;
+      const record = tree.decisionRecordMarkdown(conv);
+      if (record === "") return text(`Nothing in ${name} is marked chosen or rejected yet, so there is no decision record. read_output and read_outline show what was explored.`);
+      return text(`The decision record of ${name}, from the branch states the person set:\n\n${record}`);
     },
   );
 
@@ -600,7 +631,7 @@ function buildServer(): McpServer {
         threadIds.push(card.value.id);
       }
       const picked = refs.length > 0 ? threadIds : conv.threads.map((t) => t.id);
-      const doc = tree.handoffDocument(conv, { threadIds: picked, includeOutput: true, instruction: instruction ?? "" });
+      const doc = tree.handoffDocument(conv, { threadIds: picked, includeOutput: true, instruction: instruction ?? "", constraints: "", cardTurns: "path" });
       if (doc.kind === "refused") throw new Error(doc.reason);
       return {
         description: `prompt-tree: ${tree.conversationTitle(conv)} (${plural(doc.cards, "card")}, ${plural(doc.turns, "turn")})`,
@@ -617,10 +648,19 @@ const handler = createMcpHandler(() => buildServer(), { onerror: (err) => consol
 // The server answers only this machine's own programs and pages. It binds to 127.0.0.1; on top of that
 // a Host that is not localhost is refused (a web page that rebinds its own domain to 127.0.0.1 sends its
 // domain), and so is an Origin that is not localhost (a page of another site in the browser). Coding
-// agents and curl send no Origin. Used for /mcp and for every /api route (server/index.ts).
+// agents and curl send no Origin. Used for /mcp and for every /api route (server/index.ts). Hosts in
+// PROMPT_TREE_ALLOWED_HOSTS are accepted too.
 export function refuseNonLocal(request: Request): Response | undefined {
-  return hostHeaderValidationResponse(request, localhostAllowedHostnames()) ?? originValidationResponse(request, localhostAllowedOrigins());
+  return hostHeaderValidationResponse(request, [...localhostAllowedHostnames(), ...EXTRA_HOSTS]) ?? originValidationResponse(request, [...localhostAllowedOrigins(), ...EXTRA_HOSTS]);
 }
+
+// PROMPT_TREE_ALLOWED_HOSTS: host names the person allows on purpose, besides localhost, comma
+// separated (for example "192.168.1.20,my-laptop.tail1234.ts.net"), so a phone or another device of
+// their own can use the app through `vite --host` or a Tailscale address. Empty by default.
+const EXTRA_HOSTS = (process.env.PROMPT_TREE_ALLOWED_HOSTS ?? "")
+  .split(",")
+  .map((host) => host.trim().toLowerCase())
+  .filter((host) => host !== "");
 
 export function mountMcp(app: Hono): void {
   app.all(MCP_PATH, (c) => refuseNonLocal(c.req.raw) ?? handler.fetch(c.req.raw));

@@ -3,11 +3,11 @@
 // Ports, edges and the card position are drawn by the canvas; the card only draws its face.
 
 import { useViewportStore } from "@xyflow/react";
-import { Bot, ChevronDown, GitBranch, Paperclip } from "lucide-react";
+import { Bot, Check, ChevronDown, GitBranch, Paperclip, X } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import type { Clip, Thread, Turn } from "../../shared/api";
+import type { BranchDecision, Clip, Thread, Turn } from "../../shared/api";
 import {
   branchFromTurn,
   openCardFromCanvas,
@@ -26,6 +26,7 @@ import { AgentMark } from "./AgentMark";
 import { MIN_ZOOM, zoomBucket } from "./canvas/geometry";
 import { CardContextMarks, LongPathNote } from "./context/ContextMarks";
 import { CheckMark, IconButton, LabelSm, LiveDot, Tip } from "./ui";
+import { DecisionMark, DecisionMenu } from "./Decision";
 
 // How a card relates to the selected card. The path back to the root is what the model sees.
 export type PathState = "selected" | "path" | "normal";
@@ -134,6 +135,7 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
       data-path-state={pathState}
       data-kind={kind}
       data-pick={pick === "off" ? undefined : pick}
+      data-decision={tree.decisionOf(thread).kind}
       role={pick === "off" ? undefined : "checkbox"}
       aria-checked={pick === "off" ? undefined : pick === "picked"}
       aria-label={`${pathNumber} ${title}`}
@@ -173,6 +175,7 @@ export const ThreadCard = memo(function ThreadCard({ threadId, pathState, pathNu
           innerHeight={height - 2}
           pick={pick}
           askedByAgent={thread.askedBy !== undefined}
+          decision={tree.decisionOf(thread).kind}
         />
       )}
     </article>
@@ -211,6 +214,7 @@ function CardHeader({
           {tree.threadTitle(thread)}
         </span>
       )}
+      <DecisionMark decision={tree.decisionOf(thread)} />
       {folded && clipCount > 0 && (
         <span className="flex shrink-0 items-center gap-1.5" aria-label={`${clipCount} in the output`}>
           <span className="size-1.5 bg-accent" aria-hidden />
@@ -246,6 +250,13 @@ function CardHeader({
         >
           +{hiddenCount} hidden
         </button>
+      )}
+      {pick === "off" && (
+        <DecisionMenu
+          threadId={thread.id}
+          decision={tree.decisionOf(thread)}
+          disabledReason={thread.parent === null ? "The first card has no state" : kind === "empty" ? "This branch has no messages yet" : null}
+        />
       )}
       <FoldButton threadId={thread.id} folded={folded} />
     </header>
@@ -449,6 +460,7 @@ const OverviewFace = memo(function OverviewFace({
   innerHeight,
   pick,
   askedByAgent,
+  decision,
 }: {
   threadId: string;
   pathNumber: string;
@@ -459,6 +471,7 @@ const OverviewFace = memo(function OverviewFace({
   innerHeight: number;
   pick: Pick;
   askedByAgent: boolean;
+  decision: BranchDecision["kind"];
 }) {
   const zoom = useViewportStore((s) => zoomBucket(s.transform[2]));
   const available = innerHeight * zoom; // screen pixels
@@ -488,6 +501,8 @@ const OverviewFace = memo(function OverviewFace({
         </span>
       )}
       {live && <LiveDot />}
+      {decision === "chosen" && <Check size={12} strokeWidth={2} className="shrink-0 text-fg" aria-label="Chosen" />}
+      {decision === "rejected" && <X size={12} strokeWidth={2} className="shrink-0 text-muted" aria-label="Rejected" />}
       <CardContextMarks threadId={threadId} />
     </>
   );

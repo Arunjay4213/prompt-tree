@@ -52,6 +52,7 @@ export type Thread = {
   turns: Turn[];
   createdAt: number;
   askedBy?: AskedBy; // absent: the person asked it in the app (every thread saved before this existed)
+  decision?: BranchDecision; // missing means { kind: "open" }; see "Decide and deliver" below
   // Context control (see "Context control" below). Missing means the default: nothing left out,
   // nothing pinned, and the context starts at the first question.
   excluded?: string[];
@@ -85,7 +86,13 @@ export type FinalOutput = {
   instruction: string; // the user's optional note on how to combine the clips
   error: string | null;
   model: string | null; // id of the model that wrote the document (ModelInfo.id); null when saved before this existed
+  sources?: OutputSources; // missing for documents written before sources existed (no links are shown)
+  decisionRecord?: DecisionRecordUse; // missing means "left_out"
 };
+
+// Where an imported conversation came from (src/importChats.ts). Conversations made here have none.
+export type ImportSource = "chatgpt" | "claude" | "openwebui";
+export type ImportInfo = { source: ImportSource; sourceId: string; importedAt: number };
 
 export type Conversation = {
   id: string; // must match CONVERSATION_ID_PATTERN
@@ -96,8 +103,39 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  checklist?: Checklist | null; // missing or null: no points were split out
   goal?: string; // what the person is trying to decide or make; "" or missing: no goal
+  imported?: ImportInfo; // set on conversations brought in with Import chats; absent otherwise
 };
+
+// ---------- Decide and deliver ----------
+
+// What the person decided about a branch. open: nothing decided yet (the default). chosen: this is
+// the way to go. rejected: this option is ruled out; the card fades on the canvas but stays.
+// `reason` is the person's optional one-line reason ("" when none was typed).
+export type BranchDecision = { kind: "open" } | { kind: "chosen"; reason: string } | { kind: "rejected"; reason: string };
+
+// A numbered item the model could cite in the combined document (a collected piece, or a ticked
+// point), and the branches (thread ids) it came from.
+export type SourceRef = { n: number; threadIds: string[] };
+
+// What a combined document was written from. The model ends every part of the document with a
+// marker `<!-- sources: 1, 3 -->` naming the numbers of the items it used; `refs` maps those numbers
+// to branches. `versions` holds a fingerprint of each source branch at the time of writing, so the
+// app can tell when a branch changed later (a new turn, an edit, a retry).
+export type OutputSources = { refs: SourceRef[]; versions: { threadId: string; version: string }[] };
+
+// Whether the decision record (built from the branch states, no model call) is added at the end of
+// the output: shown under the combined document and included in copies, downloads and hand-offs.
+export type DecisionRecordUse = "included" | "left_out";
+
+// One point split out of the collected material by the model (checklist combine).
+// `pieces` are the numbers of the collected pieces it came from (SourceRef.n in `refs`).
+export type ChecklistPoint = { id: string; topic: string; text: string; pieces: number[]; ticked: boolean };
+
+// The points of a checklist combine, with the clips they were split from (to tell when the
+// collection changed since) and the model that split them.
+export type Checklist = { clipIds: string[]; refs: SourceRef[]; points: ChecklistPoint[]; model: string | null };
 
 // ---------- Context control ----------
 //
@@ -116,7 +154,8 @@ export type ContextPin =
 
 export type ContextStart = { kind: "path" } | { kind: "summary"; text: string };
 
-export type ConversationSummary = { id: string; title: string; updatedAt: number };
+// imported: the app the conversation was imported from, when it was imported.
+export type ConversationSummary = { id: string; title: string; updatedAt: number; imported?: ImportSource };
 
 export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 
@@ -157,7 +196,7 @@ export type ServerMode = "live" | "demo" | "no_key";
 // One model the server can use.
 // id:           `<provider>:<model name>`, for example `openai:gpt-6-luna`; this is what requests name
 // name:         the model name alone, for example `gpt-6-luna`
-// provider:     one of `openai`, `anthropic`, `compatible`, `demo`
+// provider:     one of `openai`, `anthropic`, `compatible`, `ollama`, `opencode`, `demo`
 // providerName: the label to show: `OpenAI`, `Anthropic`, the configured name of the compatible
 //               endpoint, or `Demo`
 export type ModelInfo = { id: string; name: string; provider: string; providerName: string };

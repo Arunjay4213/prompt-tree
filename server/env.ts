@@ -4,9 +4,10 @@
 // Values already in the environment win, the same as with --env-file.
 
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { PROJECT_ROOT } from "./paths";
 
-const ENV_FILE = fileURLToPath(new URL("../.env", import.meta.url));
+const ENV_FILE = join(PROJECT_ROOT, ".env");
 if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 
 // Demo mode: `--demo` on the command line (works the same in every shell, Windows included),

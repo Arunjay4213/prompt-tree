@@ -15,6 +15,7 @@ import { OPENCODE_TARGET, sendToOpencode, writeHandoffFile } from "./handoff";
 import { MCP_PATH, mountMcp, refuseNonLocal } from "./mcp";
 import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
+import { LAUNCH } from "./paths";
 import { SAMPLE } from "./demo/sample";
 import { deleteConversation, listConversations, readConversation, saveConversation, seedDemoSample } from "./store";
 import type { BaseVersion } from "./store";
@@ -205,8 +206,16 @@ function modeLine(): string {
   }
 }
 
-serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, (info) => {
-  console.log(addressLine(`http://127.0.0.1:${info.port}`));
-  console.log(modeLine());
-  console.log(`MCP for coding agents: http://127.0.0.1:${info.port}${MCP_PATH}`);
+// Resolves with the address once the server listens. The prompt-tree command (cli.ts) prints its own
+// start lines from it; a start from the repo prints the lines below.
+export const listening = new Promise<{ url: string }>((resolve) => {
+  serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, (info) => {
+    const url = `http://127.0.0.1:${info.port}`;
+    if (LAUNCH === "repo") {
+      console.log(addressLine(url));
+      console.log(modeLine());
+      console.log(`MCP for coding agents: ${url}${MCP_PATH}`);
+    }
+    resolve({ url });
+  });
 });
