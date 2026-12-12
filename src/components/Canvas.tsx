@@ -129,7 +129,7 @@ function Flow({ convId }: { convId: string }) {
   const layout = useMemo(() => (conv ? tree.layoutTree(conv, sizes, FALLBACK_HEIGHT) : {}), [conv, sizes]);
   const numbers = useMemo(() => (conv ? tree.pathNumbers(conv) : {}), [conv]);
   const pathIds = useMemo(
-    () => new Set(conv && selectedId ? tree.ancestorPath(conv, selectedId).map((t) => t.id) : []),
+    () => new Set(conv && selectedId ? tree.contextPath(conv, selectedId).map((t) => t.id) : []),
     [conv, selectedId],
   );
   const ready = visible.every((t) => sizes[t.id] !== undefined);
@@ -177,7 +177,7 @@ function Flow({ convId }: { convId: string }) {
   for (const link of links) {
     const from = positionOf(link.parentId);
     const to = edgeEnd(positionOf(link.id));
-    const onPath = pathIds.has(link.id);
+    const onPath = pathIds.has(link.id) && pathIds.has(link.parentId);
     if (!bornAt.current.has(link.id)) bornAt.current.set(link.id, performance.now());
     edges.push({
       id: link.id,

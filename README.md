@@ -112,6 +112,20 @@ Each earlier generation has an **Open card** button.
 
 ![A second-level branch open in the panel, with the earlier conversation above it and the generation dropdown open](docs/branch.png)
 
+### Seeing and changing what a branch sends
+
+**Context**, at the top right of the panel, shows exactly what your next message from the card sends to the model: every question and answer on its path, in order, each with a rough token count, and the total.
+It is built by the same function that builds the real request, so it cannot drift from what is sent.
+Token counts are estimates (about four characters per token).
+
+- **Leave out** takes a question and answer out of that card's context, and **Bring back** returns it. A card with something left out shows a small crossed-out eye with the count.
+- **Use in branch**, under an answer or on a text selection, pins that answer or excerpt to another card's context without changing the tree. The model receives it marked as coming from another branch, and the context view lists it with where it came from and a **Remove** button. A card with pins shows a pin with the count.
+- **Set a goal** in the context view gives the conversation one short text (what you are trying to decide or make, and the constraints). Every branch's messages and Combine receive it. It is empty until you set it.
+- **Clean branch from a summary** shows what it will send, asks the model for a summary of the path (what was asked, what was established, what is still open), lets you edit it, and starts a new branch whose context is that summary instead of the whole path. The new card shows that it starts from a summary and links back to the card it summarises.
+- A card whose context passes about 32,000 tokens shows a quiet note with a **Start clean** button for the same action. On the NoLiMa long-context benchmark (2025), most tested models scored under half their short-context score at 32K tokens.
+
+Left-out turns and pins belong to one card: its own branches start without them.
+
 ### Keeping the tree readable
 
 The `...` menu next to a card's title has **Collapse card** (show only its title on the map) and **Hide branches** (hide every card that comes from it).
@@ -169,10 +183,10 @@ Add it to your agent with one line (start prompt-tree first):
 
 What the agent gets:
 
-- Tools to list conversations, search every card, read a conversation's outline, read one card with its whole path (the same context the model sees there), and read the output document.
+- Tools to list conversations, search every card, read a conversation's outline, read one card as the model sees it (goal, summary start, pins, its path, and which turns are left out), and read the output document.
   Results are short by default and say how to read more.
 - **ask_in_branch**: the agent names a card and a question, and prompt-tree answers it in a new branch from that card, with your configured model (one model call; demo mode uses the demo answers).
-  The model sees only that card's path, so the agent explores a side question without filling its own context.
+  The model gets exactly what that card would send (goal, pins, left-out turns, summary start), so the agent explores a side question without filling its own context.
   The branch is saved in your tree with a small robot mark, and an open prompt-tree tab shows it at once.
 - Every result links to the card in prompt-tree (`http://localhost:5173/?conversation=...&card=...`), so you can open a branch from the terminal, read it and continue it by hand.
 - Each card and each conversation outline as a resource, so you can attach a card with an @-mention (`@prompt-tree:` in Claude Code).
@@ -206,7 +220,8 @@ Alt+N starts a new conversation from anywhere in the app.
 ## Privacy
 
 - The server listens only on 127.0.0.1, so other machines cannot reach it.
-- The MCP endpoint for coding agents also refuses requests from web pages (a `Host` or `Origin` that is not localhost).
+- It also refuses any request whose `Host` or `Origin` is not localhost, so a page of another site cannot read your conversations or start a model call.
+  For the same reason the app opens only on this machine: a phone that reaches Vite through `--host` is refused.
 - Your keys stay in `.env` on your machine and are sent only to the provider you configured.
 - Conversations are JSON files on your disk: `data/conversations`, or `data/demo` in demo mode.
 - Nothing is sent anywhere else: there are no analytics, and fonts and icons are bundled.

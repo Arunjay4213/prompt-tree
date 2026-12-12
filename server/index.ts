@@ -12,7 +12,7 @@ import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
 import { treeEvents } from "./events";
 import { OPENCODE_TARGET, sendToOpencode, writeHandoffFile } from "./handoff";
-import { MCP_PATH, mountMcp } from "./mcp";
+import { MCP_PATH, mountMcp, refuseNonLocal } from "./mcp";
 import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
 import { SAMPLE } from "./demo/sample";
@@ -34,6 +34,15 @@ const health: Health = {
   mcp: { url: `http://127.0.0.1:${PORT}${MCP_PATH}` },
 };
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
+
+// Every API route answers only this machine (see refuseNonLocal): a page of another site can neither
+// read conversations nor start a model call, not even with a request the browser sends without asking.
+app.use("/api/*", async (c, next) => {
+  if (refuseNonLocal(c.req.raw)) {
+    return c.json({ error: "prompt-tree answers only pages and programs on this machine: the Host or Origin of this request is not localhost." }, 403);
+  }
+  await next();
+});
 
 app.get("/api/health", (c) => c.json<Health>(health));
 

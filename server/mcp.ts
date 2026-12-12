@@ -121,10 +121,47 @@ function page(text: string, offset: number, maxChars: number, more = (end: numbe
   return `${shown}\n\n[Characters ${offset} to ${end} of ${text.length}. ${rest}]`;
 }
 
-// The document a card's branch reads as: the hand-off document for this one card.
+// What a card knows, as markdown: exactly the items of contextPlan, the same function that builds the
+// request the app sends from this card and its context view. The goal, a summary start, pins from
+// other branches, then every turn on the path in order. A turn the person left out is named but not
+// written, so the reader knows it exists and that the model does not see it.
 function branchDocument(conv: Conversation, thread: Thread): string {
-  const doc = tree.handoffDocument(conv, { threadIds: [thread.id], includeOutput: false, instruction: "" });
-  return doc.kind === "ready" ? doc.text : doc.reason;
+  const numbers = tree.pathNumbers(conv);
+  const plan = tree.contextPlan(conv, thread.id, thread.turns.length);
+  const parts = [
+    `# ${tree.conversationTitle(conv)}: card ${cardName(numbers, thread)}`,
+    "What this card knows, in the order the model gets it: the goal, a summary start and pinned items when there are any, then every question and answer on its path from the first question down to this card's own turns. Sibling branches are not part of it.",
+  ];
+  let card: string | null = null;
+  for (const item of plan.items) {
+    switch (item.kind) {
+      case "goal":
+        parts.push(`## Goal of the conversation\n\n${item.text.trim()}`);
+        break;
+      case "summary":
+        parts.push(`## Starts from a summary\n\nEverything above this point of the tree reaches the model only as this summary:\n\n${item.text.trim()}`);
+        break;
+      case "pin":
+        parts.push(
+          item.state === "sent"
+            ? `## Pinned from ${item.from}\n\n${item.text.trim()}`
+            : `## Pinned from ${item.from}\n\n(Missing: its answer was deleted or has no text, so nothing is sent.)`,
+        );
+        break;
+      case "turn": {
+        if (item.thread.id !== card) {
+          card = item.thread.id;
+          parts.push(`## Card ${cardName(numbers, item.thread)}`);
+        }
+        const head = `### ${numbers[item.thread.id] ?? "?"} message ${item.index + 1}`;
+        if (item.state === "left_out") parts.push(`${head} (left out of this card's context; the model does not see it)\n\n**Question**\n\n${item.turn.prompt.trim()}`);
+        else if (item.state === "sent") parts.push(`${head}\n\n**Question**\n\n${item.turn.prompt.trim()}\n\n**Answer**\n\n${item.turn.answer.trim()}`);
+        break;
+      }
+    }
+  }
+  if (plan.items.length === 0) parts.push("This card has no answered turns yet.");
+  return `${parts.join("\n\n")}\n`;
 }
 
 function outputSummary(conv: Conversation): string {
@@ -199,10 +236,14 @@ function searchConversations(convs: Conversation[], query: string, mode: "phrase
         fields.push({ conv, thread, message: i + 1, field: "question", text: turn.prompt });
         fields.push({ conv, thread, message: i + 1, field: "answer", text: turn.answer });
       });
-      for (const field of fields) {
+      const found = fields.flatMap((field) => {
         const match = matchAt(field.text, query, mode);
-        if (match) hits.push({ ...field, ...match });
-      }
+        return match ? [{ ...field, ...match }] : [];
+      });
+      // A title cut from a question repeats that question's match, so the title match is dropped then.
+      const title = thread.title.trim().replace(/\.\.\.$/, "").toLowerCase();
+      const repeated = (hit: Hit) => hit.field === "title" && found.some((h) => h.field === "question" && h.text.toLowerCase().includes(title));
+      hits.push(...found.filter((hit) => !repeated(hit)));
     }
   }
   return hits;
@@ -244,7 +285,7 @@ async function askInBranch(
 
   const draft = tree.sideQuestionBranch(found.value, card.value.id, turn.id, question, model, Date.now());
   let answer = "";
-  const end = await completeAnswer(route, { messages: draft.messages }, async (text) => void (answer += text), signal);
+  const end = await completeAnswer(route, { system: draft.request.system, messages: draft.request.messages }, async (text) => void (answer += text), signal);
   if (end.type === "disconnected") return { kind: "not_found", reason: "The request was cancelled before the answer arrived. Nothing was saved." };
   if (end.type === "error") return { kind: "not_found", reason: `The model failed: ${end.message} Nothing was saved.` };
   if (answer.trim() === "") return { kind: "not_found", reason: "The model returned an empty answer. Nothing was saved." };
@@ -411,8 +452,8 @@ function buildServer(): McpServer {
     {
       title: "Read a card with its path",
       description:
-        "Read one card of a prompt-tree conversation as markdown: every question and answer on its path from the first question down to the card, then the card's own turns. " +
-        "This is the same context the model sees when the person continues that card, and the same text prompt-tree's hand-off to a coding agent sends. " +
+        "Read one card of a prompt-tree conversation as markdown: exactly what the model sees when the person continues that card. " +
+        "That is the conversation's goal, a summary the card starts from, items pinned from other branches, and every question and answer on its path from the first question down to the card's own turns; turns the person left out are named but not written. " +
         `Long branches are cut at ${DEFAULT_MAX_CHARS} characters by default; the result then says which offset reads the rest.`,
       inputSchema: z.object({ conversation: conversationArg, card: cardArg, offset: offsetArg, max_chars: maxCharsArg }),
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -573,13 +614,14 @@ function buildServer(): McpServer {
 
 const handler = createMcpHandler(() => buildServer(), { onerror: (err) => console.warn(`MCP: ${err.message}`) });
 
-// The MCP endpoint is reachable only from this machine: the server binds to 127.0.0.1, a Host that is
-// not localhost is refused (a web page that rebinds its own domain to 127.0.0.1 sends its domain), and
-// so is an Origin that is not localhost (a web page in the browser). Coding agents send no Origin.
+// The server answers only this machine's own programs and pages. It binds to 127.0.0.1; on top of that
+// a Host that is not localhost is refused (a web page that rebinds its own domain to 127.0.0.1 sends its
+// domain), and so is an Origin that is not localhost (a page of another site in the browser). Coding
+// agents and curl send no Origin. Used for /mcp and for every /api route (server/index.ts).
+export function refuseNonLocal(request: Request): Response | undefined {
+  return hostHeaderValidationResponse(request, localhostAllowedHostnames()) ?? originValidationResponse(request, localhostAllowedOrigins());
+}
+
 export function mountMcp(app: Hono): void {
-  app.all(MCP_PATH, (c) => {
-    const refused =
-      hostHeaderValidationResponse(c.req.raw, localhostAllowedHostnames()) ?? originValidationResponse(c.req.raw, localhostAllowedOrigins());
-    return refused ?? handler.fetch(c.req.raw);
-  });
+  app.all(MCP_PATH, (c) => refuseNonLocal(c.req.raw) ?? handler.fetch(c.req.raw));
 }

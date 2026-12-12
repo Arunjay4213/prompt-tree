@@ -2,6 +2,8 @@ import { RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 import { Canvas } from "./components/Canvas";
 import { ConflictBar } from "./components/ConflictBar";
+import { ContextDialog } from "./components/context/ContextDialog";
+import { PinDialog } from "./components/context/PinDialog";
 import { HandoffBar } from "./components/Handoff";
 import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
@@ -60,6 +62,8 @@ export function App() {
         </main>
         {layout === "wide" && <RightPanel />}
       </div>
+      <ContextDialog />
+      <PinDialog />
     </TipProvider>
   );
 }

@@ -52,6 +52,11 @@ export type Thread = {
   turns: Turn[];
   createdAt: number;
   askedBy?: AskedBy; // absent: the person asked it in the app (every thread saved before this existed)
+  // Context control (see "Context control" below). Missing means the default: nothing left out,
+  // nothing pinned, and the context starts at the first question.
+  excluded?: string[];
+  pins?: ContextPin[];
+  start?: ContextStart;
 };
 
 // A thread whose first question came from outside the app (see "Coding agents ask the tree" at the end).
@@ -91,7 +96,25 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  goal?: string; // what the person is trying to decide or make; "" or missing: no goal
 };
+
+// ---------- Context control ----------
+//
+// A thread's model context is its path (see Thread), changed only by these optional fields. They
+// apply to the messages sent from that one thread, not to its branches.
+// excluded: ids of turns on the path that are left out of the context.
+// pins:     answers or excerpts from other branches, sent as extra context marked with where they
+//           came from. The tree does not change. An answer pin reads its text from the turn.
+// start:    path:    the context starts at the first question (the default).
+//           summary: the context starts with this summary instead of the path above the thread.
+//                    The thread branches from the last turn of the path it summarises.
+// The conversation's goal is sent with every branch's messages and with Combine.
+export type ContextPin =
+  | { id: string; kind: "answer"; threadId: string; turnId: string }
+  | { id: string; kind: "excerpt"; threadId: string; turnId: string; text: string };
+
+export type ContextStart = { kind: "path" } | { kind: "summary"; text: string };
 
 export type ConversationSummary = { id: string; title: string; updatedAt: number };
 

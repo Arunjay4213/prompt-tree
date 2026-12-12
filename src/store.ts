@@ -70,6 +70,25 @@ export type HandoffState =
 const HANDOFF_IDLE: HandoffState = { kind: "idle" };
 // "hidden" keeps the last text so the toast can fade out with it.
 export type ToastState = { kind: "hidden"; text: string } | { kind: "shown"; text: string };
+// The context view of one card (a dialog), with the "clean branch from a summary" flow inside it.
+// Each step is a named function in the "context control" section.
+// closed:          no dialog.
+// context:         what the next message from the card sends, item by item.
+// summary_confirm: what the summary request will send, before it runs.
+// summary_writing: the summary request runs; `text` grows as it arrives.
+// summary_editing: the summary is written; the person edits it, then starts the branch.
+// summary_failed:  the summary request failed, with the reason.
+export type ContextPanel =
+  | { kind: "closed" }
+  | { kind: "context"; conversationId: string; threadId: string }
+  | { kind: "summary_confirm"; conversationId: string; threadId: string }
+  | { kind: "summary_writing"; conversationId: string; threadId: string; text: string }
+  | { kind: "summary_editing"; conversationId: string; threadId: string; text: string }
+  | { kind: "summary_failed"; conversationId: string; threadId: string; reason: string };
+const CONTEXT_CLOSED: ContextPanel = { kind: "closed" };
+// "Use in branch": closed, or choosing the card that the answer or excerpt is pinned to.
+export type PinPicker = { kind: "closed" } | { kind: "choosing"; conversationId: string; source: tree.PinSource };
+const PIN_CLOSED: PinPicker = { kind: "closed" };
 
 export const PANEL_MIN_WIDTH = 380;
 const PANEL_MAX_SHARE = 0.7; // of the window: the widest the panel goes, and reading mode
@@ -115,6 +134,8 @@ type State = {
   toast: ToastState;
   handoff: HandoffState;
   handoffDirectory: string; // the project folder last typed in the send dialog (also kept in localStorage)
+  contextPanel: ContextPanel;
+  pinPicker: PinPicker;
 };
 
 // ---------- preferences in localStorage ----------
@@ -203,6 +224,8 @@ export const useStore = create<State>(() => ({
   toast: { kind: "hidden", text: "" },
   handoff: HANDOFF_IDLE,
   handoffDirectory: readPref(PREF_HANDOFF_DIRECTORY) ?? "",
+  contextPanel: CONTEXT_CLOSED,
+  pinPicker: PIN_CLOSED,
 }));
 
 const get = useStore.getState;
@@ -409,8 +432,9 @@ type StreamTarget =
   | { kind: "turn"; conversationId: string; turnId: string }
   | { kind: "output"; conversationId: string }
   | { kind: "title"; conversationId: string; threadId: string }
-  | { kind: "rewrite"; conversationId: string; threadId: string };
-type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" }>;
+  | { kind: "rewrite"; conversationId: string; threadId: string }
+  | { kind: "summary"; conversationId: string; threadId: string };
+type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" } | { kind: "summary" }>;
 type StreamEnd =
   | { kind: "complete" }
   | { kind: "truncated" }
@@ -433,6 +457,8 @@ function streamKey(target: StreamTarget): string {
       return `title:${target.threadId}`;
     case "rewrite":
       return `rewrite:${target.threadId}`;
+    case "summary":
+      return `summary:${target.threadId}`;
   }
 }
 
@@ -499,10 +525,10 @@ async function startTurnStream(conversationId: string, turnId: string) {
   const turn = conv ? tree.findTurn(conv, turnId)?.turn : undefined;
   // The turn can be gone (deleted) or no longer waiting while health was loading.
   if (!conv || turn?.status !== "waiting") return;
-  const messages = tree.buildMessages(conv, turnId);
+  const request = tree.buildRequest(conv, turnId);
   const model = turn.model;
   const target: ShownTarget = { kind: "turn", conversationId, turnId };
-  void runStream(target, { messages, model }, (text) => queueText(target, text), (end) => {
+  void runStream(target, { ...request, model }, (text) => queueText(target, text), (end) => {
     writeConversation(
       conversationId,
       (c) => {
@@ -1375,8 +1401,10 @@ function combineMessage(conv: Conversation): string {
     return `### Piece ${i + 1} (${kind}, from the branch "${label}")\n\n${tree.clipText(conv, clip).trim()}`;
   });
   const instruction = conv.output.instruction.trim();
+  const goal = (conv.goal ?? "").trim();
   return [
     `The conversation started with this prompt:\n\n${firstPrompt}`,
+    ...(goal !== "" ? [`The person's goal for this conversation, which the document should serve:\n\n${goal}`] : []),
     `The selected pieces, in order:\n\n${pieces.join("\n\n")}`,
     instruction ? `How to combine them: ${instruction}` : "No extra instruction was given.",
   ].join("\n\n---\n\n");
@@ -1664,4 +1692,142 @@ async function openLinkedCard(): Promise<boolean> {
   if (card !== null && tree.findThread(conv, card)) openCardFromCanvas(card);
   else if (card !== null) showToast("That card no longer exists");
   return true;
+}
+
+// ---------- context control ----------
+
+// The context view of the open conversation: a view opened in another conversation counts as closed here.
+export function selectContextPanel(s: State): ContextPanel {
+  return s.contextPanel.kind !== "closed" && s.contextPanel.conversationId === s.openId ? s.contextPanel : CONTEXT_CLOSED;
+}
+
+export function selectPinPicker(s: State): PinPicker {
+  return s.pinPicker.kind !== "closed" && s.pinPicker.conversationId === s.openId ? s.pinPicker : PIN_CLOSED;
+}
+
+function abortSummary() {
+  const panel = get().contextPanel;
+  if (panel.kind === "summary_writing") streams.get(`summary:${panel.threadId}`)?.controller.abort();
+}
+
+// closed | any -> context: the context view of a card of the open conversation.
+export function openContextView(threadId: string) {
+  const id = get().openId;
+  if (id === null) return;
+  abortSummary();
+  set({ contextPanel: { kind: "context", conversationId: id, threadId } });
+}
+
+// any -> closed. A summary still being written is stopped and dropped.
+export function closeContextView() {
+  abortSummary();
+  set({ contextPanel: CONTEXT_CLOSED });
+}
+
+// closed | context | summary_failed -> summary_confirm: shows what the summary request will send.
+export function openSummary(threadId: string) {
+  const id = get().openId;
+  if (id === null) return;
+  abortSummary();
+  set({ contextPanel: { kind: "summary_confirm", conversationId: id, threadId } });
+}
+
+// summary_* -> context, for the same card.
+export function backToContext() {
+  const panel = get().contextPanel;
+  if (panel.kind === "closed") return;
+  abortSummary();
+  set({ contextPanel: { kind: "context", conversationId: panel.conversationId, threadId: panel.threadId } });
+}
+
+// summary_confirm | summary_failed -> summary_writing -> summary_editing | summary_failed.
+// The request is silent (not a turn); its text shows in the dialog as it arrives.
+export async function writeSummary() {
+  const panel = get().contextPanel;
+  if (panel.kind !== "summary_confirm" && panel.kind !== "summary_failed") return;
+  const { conversationId, threadId } = panel;
+  const conv = get().conversations[conversationId];
+  if (!conv || !tree.summaryAllowed(conv, threadId).ok) return;
+  const stillWriting = () => {
+    const now = get().contextPanel;
+    return now.kind === "summary_writing" && now.conversationId === conversationId && now.threadId === threadId ? now : null;
+  };
+  set({ contextPanel: { kind: "summary_writing", conversationId, threadId, text: "" } });
+  const model = await chosenModelWhenReady();
+  const latest = get().conversations[conversationId];
+  if (!stillWriting() || !latest) return;
+  const target: StreamTarget = { kind: "summary", conversationId, threadId };
+  void runStream(
+    target,
+    { ...tree.summaryRequest(latest, threadId), model },
+    (text) => {
+      const now = stillWriting();
+      if (now) set({ contextPanel: { ...now, text: now.text + text } });
+    },
+    (end) => {
+      const now = stillWriting();
+      if (!now) return; // closed or left while it was written
+      if ((end.kind === "complete" || end.kind === "truncated") && now.text.trim() !== "") {
+        set({ contextPanel: { kind: "summary_editing", conversationId, threadId, text: now.text.trim() } });
+        return;
+      }
+      const reason = end.kind === "failed" ? end.reason : "The summary came back empty or was cut off before any text arrived.";
+      set({ contextPanel: { kind: "summary_failed", conversationId, threadId, reason } });
+    },
+  );
+}
+
+// summary_editing -> summary_editing with the person's text.
+export function setSummaryText(text: string) {
+  const panel = get().contextPanel;
+  if (panel.kind === "summary_editing") set({ contextPanel: { ...panel, text } });
+}
+
+// summary_editing -> closed: the new branch starts from the summary, selected, its composer focused.
+export function startSummaryBranch() {
+  const panel = get().contextPanel;
+  const conv = openConversationNow();
+  if (panel.kind !== "summary_editing" || !conv || conv.id !== panel.conversationId) return;
+  const result = tree.createSummaryBranch(conv, panel.threadId, panel.text, Date.now());
+  if (!result) return;
+  writeConversation(conv.id, () => result.conv);
+  set({ contextPanel: CONTEXT_CLOSED, tab: "thread" });
+  selectThread(result.threadId);
+  requestView(result.threadId, "reveal");
+  focusComposer();
+}
+
+export function setTurnLeftOut(threadId: string, turnId: string, leftOut: boolean) {
+  writeOpen((c) => tree.setTurnLeftOut(c, threadId, turnId, leftOut));
+}
+
+export function removePin(threadId: string, pinId: string) {
+  writeOpen((c) => tree.removePin(c, threadId, pinId));
+}
+
+export function setGoal(goal: string) {
+  writeOpen((c) => tree.setGoal(c, goal));
+}
+
+// closed -> choosing: "Use in branch" on an answer or a selected excerpt.
+export function openPinPicker(source: tree.PinSource) {
+  const id = get().openId;
+  if (id !== null) set({ pinPicker: { kind: "choosing", conversationId: id, source } });
+}
+
+export function closePinPicker() {
+  set({ pinPicker: PIN_CLOSED });
+}
+
+// choosing -> closed: the source is pinned to the chosen card.
+export function pinTo(targetId: string) {
+  const picker = selectPinPicker(get());
+  const conv = openConversationNow();
+  if (picker.kind !== "choosing" || !conv) return;
+  const next = tree.addPin(conv, targetId, picker.source);
+  set({ pinPicker: PIN_CLOSED });
+  if (next === conv) return;
+  writeConversation(conv.id, () => next);
+  const number = tree.pathNumbers(next)[targetId] ?? "";
+  showToast(number === "ROOT" ? "Pinned to ROOT" : `Pinned to branch ${number}`);
 }

@@ -67,7 +67,20 @@ The messages sent for a new turn in thread T: walk from T up through `parent` li
 For each ancestor thread, include its turns up to and including the turn the child branched from.
 Then T's own earlier turns, then the new prompt.
 Only turns that are `complete`, `truncated`, or `stopped` with text are included.
-Sibling branches never appear.
+Sibling branches never appear, except as pins (see "Context control").
+
+### Context control
+
+- `contextPlan` in `src/tree.ts` is the one function that decides what a message sends. `buildRequest` uses it for every turn, and the context view shows its items. Never build a request for a turn any other way.
+- The request is: an optional `system` text, then the path's questions and answers, then the new prompt. The system text holds, in this order and separated by `---`: the conversation's goal, the summary the path starts from, and the pins. With none of these there is no system text, exactly as before.
+- **Context view**: the `Context` button at the right of the thread header's first row (with the rough token count of the next message) opens a dialog that lists every item: the goal, the summary, the pins, then every turn on the path with its state (`sent`, `left_out`, `no_answer`) and a rough token count (characters / 4, always written as "about"), and the total.
+- **Leave out**: a turn on the path can be left out of the card's context and brought back (`Thread.excluded`). It applies to messages sent from that card only, not to its branches. A card with left-out turns shows a crossed-out eye and the count in its header.
+- **Pins** ("Use in branch"): an answer or a selected excerpt is pinned to another card (`Thread.pins`) without changing the tree. It is sent in the system text inside a `<pinned from="branch 2 (Title), message 1">` block with the question it answered. An answer pin reads the live answer; a pin whose answer was deleted shows as not sent. A card that already has the turn on its path, or the same pin, cannot take it. A card with pins shows a pin and the count.
+- **Goal** (`Conversation.goal`): one short text per conversation, set in the context view. Every request from every branch and Combine receive it. Empty by default.
+- **Clean branch from a summary**: from the context view (or a card's long-path note). The dialog first shows the exact summary request and its size; it runs only when the person presses Write summary. The written summary is editable; Start branch creates an empty branch after the card's last turn with `start: { kind: "summary" }`, which replaces everything above it in the context (`contextPath`). That branch is kept while empty, its card shows a summary mark, its Thread tab shows the summary at the top with a link to the summarised card, and the canvas path highlight stops at it.
+- **Long path note**: a card whose next message would send at least `LONG_CONTEXT_TOKENS` (32,000) rough tokens shows a quiet note at its bottom with Start clean. The number comes from NoLiMa (Modarressi et al., 2025): most tested models scored under half their short-context score at 32K tokens.
+- The flow is the named state `ContextPanel` in `src/store.ts` (`closed`, `context`, `summary_confirm`, `summary_writing`, `summary_editing`, `summary_failed`), and "Use in branch" is `PinPicker` (`closed`, `choosing`); every step is a named function.
+- **Move to a new branch** copies the card's left-out turns and pins to the new card, so every turn keeps its context. **Merge into parent** is refused for a card with left-out turns, pins, or a summary start.
 
 ### Identity of a branch
 
@@ -105,7 +118,8 @@ The numbers are computed from the tree, never stored.
      When the question equals the sample's Ask each question, the sample's recorded prompts instead.
   3. A message equal to a prompt in the sample (trimmed, any case, whitespace collapsed): that turn's recorded answer.
   4. A message that names one of the sample's options (the titles of the branches that leave from the sample's first turn, any case): that branch's first answer.
-  5. Anything else: a short sample answer that says it is one, with three options under headings, a list and a code block.
+  5. A summary request ("Clean branch from a summary"): a summary put together from the transcript, each question's first line and each answer's first sentence, that says it was put together this way.
+  6. Anything else: a short sample answer that says it is one, with three options under headings, a list and a code block.
      Its options show when the question asked for options, and Ask each shows when a follow-up says "each"; the answer's second sentence tells the visitor so.
 - Turns in the sample name the real model that wrote them (for example `openai:gpt-6-luna`).
   Their label shows it, and new messages and retries use a demo model.
@@ -126,7 +140,7 @@ The numbers are computed from the tree, never stored.
 - A revealed card ends up clear of the minimap and the zoom controls. While the selected card grows with a streaming answer, the view follows its bottom edge until the user moves the view.
 - The tree grows left to right. Positions always come from the layout function. Cards are not draggable. The canvas pans and zooms.
 - A branch card is placed so that its header lines up with the turn it leaves from whenever there is room, so the first branch of a turn connects with a straight line. Later branches stack below without overlap.
-- Selecting a card marks it and the path of cards and edges back to the root. That path is exactly the context the model sees.
+- Selecting a card marks it and the path of cards and edges back to the root, or back to the card that starts from a summary. That path is exactly the context the model sees.
 - Below about 55% zoom the turn text is unreadable, so each card shows its title in large type instead (same card size, so nothing moves).
 - Opening a conversation shows the whole tree from its top left corner, at the largest zoom up to 0.8 that fits it (never below 0.35), so the tree is usable on a narrow canvas without pressing Fit view. After that the view is never refit unless the user presses Fit view.
 - The minimap is shown only while some card is outside the view, and never in the compact layout.
@@ -150,7 +164,7 @@ The numbers are computed from the tree, never stored.
 - **Branch per option**: when an answer contains a set of options (two to eight headings of the same level; or else its first top-level list of two to eight items, but only when that list is numbered or every item starts with a bold name; a plain bulleted list of sentences is not a set of options), the options are listed under the answer. Choosing one creates a branch after that turn, titled with the option (a user title, never replaced automatically), whose draft starts with the option quoted. "Branch all" creates one branch per option and selects the first. An option that already has its branch is shown as a link to it instead.
   Headings or list items count as options only when the message that produced the answer asked for alternatives (`askedForAlternatives`: it names options, alternatives, ways, ideas, approaches and similar words).
   Otherwise they are sections of one answer: no "Branch per option" row and no Ask each from that answer, except when the text being typed asks about each of them (see Ask each).
-- Selecting text inside an answer offers "Add to output" (an excerpt clip) and "Branch with selection" (a new branch whose prompt box starts with the selection as a quote).
+- Selecting text inside an answer offers "Add to output" (an excerpt clip), "Branch with selection" (a new branch whose prompt box starts with the selection as a quote), and "Use in branch" (pins the excerpt to another card).
 - A branch's Thread tab shows the whole conversation it sees, ancestors first, in full.
   Earlier messages from ancestors can only be read, copied and collected; a clip taken from one belongs to the card that owns that message, not to the open branch.
 - An excerpt keeps its markdown (bold, lists, code blocks with their language) and never includes interface text such as a code block's language label.
@@ -171,13 +185,14 @@ The numbers are computed from the tree, never stored.
 ### Coding agents ask the tree (MCP)
 
 - `server/mcp.ts` serves MCP over Streamable HTTP at `POST /mcp` with the official SDK (`@modelcontextprotocol/server`, `createMcpHandler`, a fresh `McpServer` per request, 2026-07-28 clients and 2025-era clients both work).
-- Security: the server binds to 127.0.0.1 (unchanged); `/mcp` refuses a `Host` that is not localhost (DNS rebinding) and an `Origin` that is not localhost (a web page) with 403. GET and DELETE answer 405.
-- Every result is built by the web app's own pure functions in `src/tree.ts`, never a copy: a card reads as `handoffDocument` for that one card, the outline walks `branchCards` and `pathNumbers`, the output is `handoffOutput`, the `handoff` prompt is `handoffDocument`, and a side question's context is `buildMessages`. The server's tsconfig has the DOM lib for types only, because `src/text.ts` also holds browser helpers.
+- Security: the server binds to 127.0.0.1 (unchanged). `/mcp` and every `/api` route refuse, with 403, a `Host` that is not localhost (DNS rebinding) and an `Origin` that is not localhost (a page of another site, including a `text/plain` POST the browser sends without a preflight) (`refuseNonLocal` in `server/mcp.ts`). The page works through Vite's proxy (it rewrites Host to the server's) and from the built app; a phone through `vite --host` is refused, because its Origin is a network address. `/mcp` answers GET and DELETE with 405.
+- Every result is built by the web app's own pure functions in `src/tree.ts`, never a copy: a card reads as the items of `contextPlan` (goal, summary start, pins, path turns, left-out turns named but not written), the outline walks `branchCards` and `pathNumbers`, the output is `handoffOutput`, the `handoff` prompt is `handoffDocument`, and a side question's context is `buildMessages`. The server's tsconfig has the DOM lib for types only, because `src/text.ts` also holds browser helpers.
 - Tools: `list_conversations`, `search_tree`, `read_outline`, `read_branch`, `read_output` (read only), and `ask_in_branch` (the one write). Long results are cut at 8000 characters with the offset that reads on. A conversation is named by id, by words of its title when only one title has them, or `latest`; a card by its path number or id.
 - Resources `prompt-tree://conversations/<id>/outline` and `prompt-tree://conversations/<id>/cards/<thread id>`; prompt `handoff` (conversation, cards, instruction).
 - Every result links to the card: `<page>/?conversation=<id>&card=<thread id>`. The page address is the origin the last tab sent with `GET /api/events?page=<origin>` (through Vite's proxy the Host header is the server's), else `WEB_PORT` (default 5173) in dev or the server's own port when it serves the built app (`server/page.ts`). On load the app opens a linked card, selects it, and removes the query (`openLinkedCard` in `src/store.ts`).
 - What the server may write, and why: `ask_in_branch` adds one new branch, holding one answered turn, after a message of an existing card, and nothing else. It is the only way a coding agent can explore a side question in the person's tree without the browser, and adding a branch never changes anything the person wrote.
-  - The model call runs first, without any lock. Then `updateConversation` in `server/store.ts` re-reads the stored file under the same lock as saves, checks the message still exists, adds the branch (`sideQuestionBranch` and `answerSideQuestion` in `src/tree.ts`), and writes it with a new `updatedAt`. Nothing is saved when the call fails, is cancelled, or the card was removed meanwhile.
+  - The model call runs first, without any lock. Then `updateConversation` in `server/store.ts` re-reads the stored file under the same lock as saves, checks the message still exists, adds the branch (`sideQuestionBranch` and `answerSideQuestion` in `src/tree.ts`), and writes it with a new `updatedAt`.
+  - The branch takes over the card's left-out turns (those on its path) and its pins, and its request is `buildRequest`, so the model gets exactly what the app sends when the question is asked on that card: the goal, a summary start, the pins, and the path without the left-out turns. Nothing is saved when the call fails, is cancelled, or the card was removed meanwhile.
   - The branch is marked `askedBy: { kind: "agent", client, basedOn, savedAt }` (`basedOn` is the stored version it was added to, `savedAt` the version it made). The card shows a robot mark (`AgentMark`) with the agent's name in its tooltip.
   - An open tab never loses edits: the server sends a `TreeEvent` on `GET /api/events`, and the tab adds the branch to its own copy (`adoptAgentBranches`), inside its save chain, when every stored version since the one it is based on is such an addition (`agentBranchesSince` follows `savedAt` back to `basedOn`). The tab's unsaved changes stay and are saved on the new base. A tab that missed the event gets 409 on its next save and adopts the same way before saving again. A version from another tab in between still shows the conflict bar, as before.
 

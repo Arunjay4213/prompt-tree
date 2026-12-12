@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { AskedBy, ChatMessage, Clip, Conversation, FinalOutput, Thread, TitleSource, Turn } from "../shared/api";
+import type { AskedBy, ChatMessage, Clip, ContextPin, Conversation, FinalOutput, Thread, TitleSource, Turn } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -345,9 +345,10 @@ export function showBranchesAbove(conv: Conversation, threadId: string): Convers
 // ---------- model context ----------
 
 // The turns a thread inherits from its ancestors: for each ancestor, its turns up to and
-// including the turn the child branched from.
+// including the turn the child branched from. A path that starts from a summary inherits nothing
+// above the card that starts from it (see contextPath).
 export function inheritedTurns(conv: Conversation, threadId: string): { thread: Thread; turn: Turn }[] {
-  const path = ancestorPath(conv, threadId);
+  const path = contextPath(conv, threadId);
   const result: { thread: Thread; turn: Turn }[] = [];
   for (let i = 0; i < path.length - 1; i++) {
     const ancestor = path[i]!;
@@ -374,21 +375,253 @@ export function generations(conv: Conversation, threadId: string): { thread: Thr
   }));
 }
 
-// The messages sent to the model for the given turn: its full context, then its own prompt.
-export function buildMessages(conv: Conversation, turnId: string): ChatMessage[] {
+// What is sent to the model for the given turn: its context (contextPlan, the same list the context
+// view shows), then its own prompt.
+export function buildRequest(conv: Conversation, turnId: string): ModelRequest {
   const found = findTurn(conv, turnId);
   if (!found) throw new Error("Turn not found");
-  const earlier = [
-    ...inheritedTurns(conv, found.thread.id).map((x) => x.turn),
-    ...found.thread.turns.slice(0, found.index),
-  ].filter(canBranchFrom);
-  const messages: ChatMessage[] = [];
-  for (const turn of earlier) {
-    messages.push({ role: "user", content: turn.prompt });
-    messages.push({ role: "assistant", content: turn.answer });
+  const plan = contextPlan(conv, found.thread.id, found.index);
+  return { system: plan.system, messages: [...plan.messages, { role: "user", content: found.turn.prompt }] };
+}
+
+// ---------- context control ----------
+
+// A request to the model without the model: what /api/complete gets besides `model`.
+export type ModelRequest = { system?: string; messages: ChatMessage[] };
+
+// Past this many tokens of context, answer quality is known to drop: on the NoLiMa long-context
+// benchmark (Modarressi et al., 2025) most tested models scored under half their short-context
+// score at 32K tokens. A card whose context passes it shows a note that offers a clean branch.
+export const LONG_CONTEXT_TOKENS = 32_000;
+
+// The cards whose turns a thread's context can draw on: its ancestor path, cut so that it begins at
+// the deepest card that starts from a summary (that card's summary replaces everything above it).
+export function contextPath(conv: Conversation, threadId: string): Thread[] {
+  const path = ancestorPath(conv, threadId);
+  const start = path.findLastIndex((t) => t.start?.kind === "summary");
+  return start > 0 ? path.slice(start) : path;
+}
+
+// How a turn on the path takes part in the context.
+// sent:      it goes to the model.
+// left_out:  the person left it out of this card's context.
+// no_answer: it has no answer to send (failed, still being written, or stopped before any text).
+export type TurnInContext = "sent" | "left_out" | "no_answer";
+
+// A pin's state. sent: it goes to the model. missing: its answer was deleted or has no text.
+export type PinInContext = "sent" | "missing";
+
+// One entry of a card's context, in the order it is sent. `tokens` is a rough count of the text
+// that is really sent for it.
+export type ContextItem =
+  | { kind: "goal"; text: string; tokens: number }
+  | { kind: "summary"; threadId: string; summarised: { threadId: string; turnId: string } | null; text: string; tokens: number }
+  | { kind: "pin"; pin: ContextPin; from: string; text: string; state: PinInContext; tokens: number }
+  | { kind: "turn"; thread: Thread; turn: Turn; index: number; state: TurnInContext; tokens: number };
+
+// A card's context: every item, and the request parts built from exactly those items (the next
+// prompt is added by the caller). `tokens` is the rough size of everything that is sent.
+export type ContextPlan = { items: ContextItem[]; system: string | undefined; messages: ChatMessage[]; tokens: number };
+
+// "branch 1.2 (Title)" or "ROOT (Title)": where a card sits, for the model and for labels.
+function cardName(conv: Conversation, threadId: string, numbers: Record<string, string>): string {
+  const thread = findThread(conv, threadId);
+  if (!thread) return "a deleted card";
+  const number = numbers[threadId] ?? "?";
+  return `${thread.parent === null ? "ROOT" : `branch ${number}`} (${threadTitle(thread)})`;
+}
+
+function goalPart(goal: string): string {
+  return `The person's goal for this whole conversation. Keep it in mind in every answer:\n\n${goal}`;
+}
+
+function summaryPart(text: string): string {
+  return `This branch starts from a summary of an earlier conversation instead of the full conversation:\n\n${text}`;
+}
+
+const PINS_INTRO =
+  "The person pinned the items below from other branches of this same conversation. " +
+  "This branch did not see those branches; use the items as reference material.";
+
+function pinPart(from: string, kind: ContextPin["kind"], question: string, text: string): string {
+  const what = kind === "answer" ? "answer" : "excerpt of an answer";
+  return `<pinned from="${from.replace(/"/g, "'")}" kind="${what}">\nQuestion it answered: ${question.trim()}\n\n${text.trim()}\n</pinned>`;
+}
+
+// The context of a thread for its turn at `ownTurns` (the thread's turns before it are included;
+// pass thread.turns.length for the next message). This is the one function that decides what is
+// sent: buildRequest uses it for every turn, and the context view shows its items.
+export function contextPlan(conv: Conversation, threadId: string, ownTurns: number): ContextPlan {
+  const thread = findThread(conv, threadId);
+  if (!thread) return { items: [], system: undefined, messages: [], tokens: 0 };
+  const numbers = pathNumbers(conv);
+  const items: ContextItem[] = [];
+  const parts: string[] = [];
+
+  const goal = (conv.goal ?? "").trim();
+  if (goal !== "") {
+    const part = goalPart(goal);
+    parts.push(part);
+    items.push({ kind: "goal", text: goal, tokens: roughTokens(part) });
   }
-  messages.push({ role: "user", content: found.turn.prompt });
-  return messages;
+
+  const first = contextPath(conv, threadId)[0];
+  if (first?.start?.kind === "summary") {
+    const part = summaryPart(first.start.text.trim());
+    parts.push(part);
+    items.push({ kind: "summary", threadId: first.id, summarised: first.parent, text: first.start.text, tokens: roughTokens(part) });
+  }
+
+  const pinParts: string[] = [];
+  for (const pin of thread.pins ?? []) {
+    const source = findTurn(conv, pin.turnId);
+    const from = source ? `${cardName(conv, source.thread.id, numbers)}, message ${source.index + 1}` : "a deleted card";
+    const text = pin.kind === "excerpt" ? pin.text : source && canBranchFrom(source.turn) ? source.turn.answer : "";
+    if (text.trim() === "") {
+      items.push({ kind: "pin", pin, from, text: "", state: "missing", tokens: 0 });
+      continue;
+    }
+    const part = pinPart(from, pin.kind, source?.turn.prompt ?? "(not known)", text);
+    pinParts.push(part);
+    items.push({ kind: "pin", pin, from, text, state: "sent", tokens: roughTokens(part) });
+  }
+  if (pinParts.length > 0) parts.push([PINS_INTRO, ...pinParts].join("\n\n"));
+
+  const excluded = new Set(thread.excluded ?? []);
+  const onPath = [
+    ...inheritedTurns(conv, threadId).map((x) => ({ thread: x.thread, turn: x.turn })),
+    ...thread.turns.slice(0, ownTurns).map((turn) => ({ thread, turn })),
+  ];
+  const messages: ChatMessage[] = [];
+  for (const { thread: owner, turn } of onPath) {
+    const index = owner.turns.findIndex((t) => t.id === turn.id);
+    const state: TurnInContext = !canBranchFrom(turn) ? "no_answer" : excluded.has(turn.id) ? "left_out" : "sent";
+    if (state === "sent") {
+      messages.push({ role: "user", content: turn.prompt });
+      messages.push({ role: "assistant", content: turn.answer });
+    }
+    items.push({ kind: "turn", thread: owner, turn, index, state, tokens: roughTokens(turn.prompt) + roughTokens(turn.answer) });
+  }
+
+  const system = parts.length > 0 ? parts.join("\n\n---\n\n") : undefined;
+  const tokens = (system ? roughTokens(system) : 0) + messages.reduce((n, m) => n + roughTokens(m.content), 0);
+  return { items, system, messages, tokens };
+}
+
+// The rough size of what the next message from this card sends, before the new prompt.
+export function contextTokens(conv: Conversation, threadId: string): number {
+  const thread = findThread(conv, threadId);
+  return thread ? contextPlan(conv, threadId, thread.turns.length).tokens : 0;
+}
+
+// How a card's context differs from its plain path, for the quiet marks on the card.
+export type ContextMarks = { leftOut: number; pinned: number; summary: boolean };
+
+export function contextMarks(conv: Conversation, threadId: string): ContextMarks {
+  const thread = findThread(conv, threadId);
+  if (!thread) return { leftOut: 0, pinned: 0, summary: false };
+  const plan = contextPlan(conv, threadId, thread.turns.length);
+  return {
+    leftOut: plan.items.filter((i) => i.kind === "turn" && i.state === "left_out").length,
+    pinned: (thread.pins ?? []).length,
+    summary: thread.start?.kind === "summary",
+  };
+}
+
+// Leave a turn on the card's path out of its context (leftOut true), or bring it back.
+export function setTurnLeftOut(conv: Conversation, threadId: string, turnId: string, leftOut: boolean): Conversation {
+  const thread = findThread(conv, threadId);
+  if (!thread) return conv;
+  const excluded = thread.excluded ?? [];
+  if (excluded.includes(turnId) === leftOut) return conv;
+  return replaceThread(conv, { ...thread, excluded: leftOut ? [...excluded, turnId] : excluded.filter((id) => id !== turnId) });
+}
+
+// What "Use in branch" pins: a whole answer, or an excerpt the person selected in it.
+export type PinSource = { kind: "answer"; threadId: string; turnId: string } | { kind: "excerpt"; threadId: string; turnId: string; text: string };
+
+export function pinAllowed(conv: Conversation, targetId: string, source: PinSource): Allowed {
+  const target = findThread(conv, targetId);
+  if (!target) return { ok: false, reason: "Card not found" };
+  const inContext = target.turns.some((t) => t.id === source.turnId) || inheritedTurns(conv, targetId).some((x) => x.turn.id === source.turnId);
+  if (inContext) return { ok: false, reason: "Already on this card's path" };
+  const same = (target.pins ?? []).some((p) => p.turnId === source.turnId && p.kind === source.kind && (p.kind === "answer" || (source.kind === "excerpt" && p.text === source.text)));
+  if (same) return { ok: false, reason: "Already pinned to this card" };
+  return { ok: true };
+}
+
+// Every card in tree order, with whether the source can be pinned to it.
+export function pinTargets(conv: Conversation, source: PinSource): { thread: Thread; number: string; allowed: Allowed }[] {
+  const numbers = pathNumbers(conv);
+  return treeOrder(conv).map((thread) => ({ thread, number: numbers[thread.id] ?? "", allowed: pinAllowed(conv, thread.id, source) }));
+}
+
+// "Use in branch": the source goes into the target card's context. The tree does not change.
+export function addPin(conv: Conversation, targetId: string, source: PinSource): Conversation {
+  const target = findThread(conv, targetId);
+  if (!target || !pinAllowed(conv, targetId, source).ok) return conv;
+  return replaceThread(conv, { ...target, pins: [...(target.pins ?? []), { id: newId(), ...source }] });
+}
+
+export function removePin(conv: Conversation, threadId: string, pinId: string): Conversation {
+  const thread = findThread(conv, threadId);
+  if (!thread || !(thread.pins ?? []).some((p) => p.id === pinId)) return conv;
+  return replaceThread(conv, { ...thread, pins: (thread.pins ?? []).filter((p) => p.id !== pinId) });
+}
+
+export function setGoal(conv: Conversation, goal: string): Conversation {
+  const next = goal.trim();
+  return (conv.goal ?? "") === next ? conv : { ...conv, goal: next };
+}
+
+// The summary request: the instruction, and the card's whole context as one plain transcript.
+// demo.ts recognises the request by the start of SUMMARY_SYSTEM; keep the two in step.
+export const SUMMARY_SYSTEM = [
+  "You summarise a conversation so that a new branch can continue from the summary instead of the full history.",
+  "Write three short sections in markdown, with these headings: What was asked, What was established, What is still open.",
+  "Use short bullet points. Keep exact names, numbers, code identifiers, decisions and constraints.",
+  "Do not add anything that is not in the conversation. Answer with the summary only.",
+].join(" ");
+
+export function summaryRequest(conv: Conversation, threadId: string): ModelRequest {
+  const thread = findThread(conv, threadId);
+  const plan = thread ? contextPlan(conv, threadId, thread.turns.length) : { items: [] };
+  const blocks: string[] = [];
+  let n = 0;
+  for (const item of plan.items) {
+    if (item.kind === "goal") blocks.push(`## Goal\n\n${item.text.trim()}`);
+    if (item.kind === "summary") blocks.push(`## Summary of the conversation before this\n\n${item.text.trim()}`);
+    if (item.kind === "pin" && item.state === "sent") blocks.push(`## Pinned from ${item.from}\n\n${item.text.trim()}`);
+    if (item.kind === "turn" && item.state === "sent") {
+      n += 1;
+      blocks.push(`## Question ${n}\n\n${item.turn.prompt.trim()}\n\n## Answer ${n}\n\n${item.turn.answer.trim()}`);
+    }
+  }
+  return { system: SUMMARY_SYSTEM, messages: [{ role: "user", content: `The conversation to summarise:\n\n${blocks.join("\n\n")}` }] };
+}
+
+export function summaryAllowed(conv: Conversation, threadId: string): Allowed {
+  const thread = findThread(conv, threadId);
+  if (!thread) return { ok: false, reason: "Card not found" };
+  if (threadInFlight(thread)) return { ok: false, reason: "Wait for the answer to finish" };
+  const last = thread.turns.at(-1);
+  if (!last || !canBranchFrom(last)) return { ok: false, reason: "The last message of this card has no answer yet" };
+  const sent = contextPlan(conv, threadId, thread.turns.length).items.filter((i) => i.kind === "turn" && i.state === "sent").length;
+  if (sent < 2) return { ok: false, reason: "There is only one message to summarise" };
+  return { ok: true };
+}
+
+// "Clean branch from a summary": an empty branch after the card's last turn whose context starts
+// with the (edited) summary instead of the path. It is kept even while empty (see discardEmptyBranches).
+export function createSummaryBranch(conv: Conversation, threadId: string, text: string, now: number): { conv: Conversation; threadId: string } | undefined {
+  const source = findThread(conv, threadId);
+  const last = source?.turns.at(-1);
+  if (!source || !last || !canBranchFrom(last) || text.trim() === "") return undefined;
+  const thread: Thread = {
+    ...createThread({ threadId, turnId: last.id }, cutTitle(`Summary of ${threadTitle(source)}`), "prompt", [], now),
+    start: { kind: "summary", text: text.trim() },
+  };
+  return { conv: { ...conv, threads: [...conv.threads, thread] }, threadId: thread.id };
 }
 
 // ---------- turn status transitions ----------
@@ -574,11 +807,12 @@ export function recoverConversation(conv: Conversation): Conversation {
   return interruptOutput(next);
 }
 
-// Drops the empty branches (made by "Branch" and never used) except those in `keep` (they hold a draft).
+// Drops the empty branches (made by "Branch" and never used) except those in `keep` (they hold a
+// draft) and those that start from a summary (the person wrote or approved that summary).
 export function discardEmptyBranches(conv: Conversation, keep: Set<string>): Conversation {
   let next = conv;
   for (const thread of conv.threads) {
-    if (thread.parent !== null && thread.turns.length === 0 && !keep.has(thread.id)) next = deleteThread(next, thread.id);
+    if (thread.parent !== null && thread.turns.length === 0 && !keep.has(thread.id) && thread.start?.kind !== "summary") next = deleteThread(next, thread.id);
   }
   return next;
 }
@@ -614,7 +848,8 @@ export function splitOff(conv: Conversation, threadId: string, turnId: string, n
   const index = thread.turns.findIndex((t) => t.id === turnId);
   const kept = thread.turns.slice(0, index);
   const moved = thread.turns.slice(index);
-  const branch = createThread({ threadId, turnId: kept.at(-1)!.id }, titleFromPrompt(moved[0]!.prompt), "prompt", moved, now);
+  // The moved turns keep the card's context settings, so their context stays the same.
+  const branch = { ...createThread({ threadId, turnId: kept.at(-1)!.id }, titleFromPrompt(moved[0]!.prompt), "prompt", moved, now), excluded: thread.excluded, pins: thread.pins };
   let next = replaceThread(conv, { ...thread, turns: kept });
   next = { ...next, threads: [...next.threads, branch] };
   next = repointMovedTurns(next, new Set(moved.map((t) => t.id)), branch.id);
@@ -632,6 +867,10 @@ export function mergeAllowed(conv: Conversation, threadId: string): Allowed {
   }
   if (thread.turns.length === 0) return { ok: false, reason: "This card has no messages yet" };
   if (threadInFlight(parent)) return { ok: false, reason: "The parent card has an answer in progress" };
+  if (thread.start?.kind === "summary") return { ok: false, reason: "This card starts from a summary, so its messages saw a different context" };
+  if ((thread.excluded ?? []).length > 0 || (thread.pins ?? []).length > 0) {
+    return { ok: false, reason: "This card has left-out or pinned context, so merging would change what its messages saw" };
+  }
   return { ok: true };
 }
 
@@ -881,7 +1120,10 @@ export function sideQuestionTurn(thread: Thread, message: number | null): Turn |
 }
 
 // A new branch after `turnId` whose one turn asks `question`, still waiting for its answer, and the
-// messages the model gets for it (the branch's whole path, built by buildMessages like any turn).
+// request the model gets for it, built by buildRequest like any turn. The branch takes over the card's
+// own context choices (its left-out turns on the shared path, and its pins), so the request is exactly
+// what the app sends when the question is asked on that card after that message: the goal, a summary
+// start above it, the pins, and the path without the left-out turns.
 export function sideQuestionBranch(
   conv: Conversation,
   threadId: string,
@@ -889,10 +1131,17 @@ export function sideQuestionBranch(
   question: string,
   model: string | null,
   now: number,
-): { conv: Conversation; threadId: string; turnId: string; messages: ChatMessage[] } {
+): { conv: Conversation; threadId: string; turnId: string; request: ModelRequest } {
+  const card = findThread(conv, threadId);
   const branch = createBranch(conv, threadId, turnId, now);
-  const asked = appendTurn(branch.conv, branch.threadId, question, model, now);
-  return { conv: asked.conv, threadId: branch.threadId, turnId: asked.turnId, messages: buildMessages(asked.conv, asked.turnId) };
+  const onPath = new Set(inheritedTurns(branch.conv, branch.threadId).map((x) => x.turn.id));
+  const excluded = (card?.excluded ?? []).filter((id) => onPath.has(id));
+  const pins = card?.pins ?? [];
+  const threads = branch.conv.threads.map((t) =>
+    t.id === branch.threadId ? { ...t, ...(excluded.length > 0 ? { excluded } : {}), ...(pins.length > 0 ? { pins } : {}) } : t,
+  );
+  const asked = appendTurn({ ...branch.conv, threads }, branch.threadId, question, model, now);
+  return { conv: asked.conv, threadId: branch.threadId, turnId: asked.turnId, request: buildRequest(asked.conv, asked.turnId) };
 }
 
 // The branch from sideQuestionBranch with its answer, marked as asked by a coding agent.
