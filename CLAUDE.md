@@ -33,6 +33,7 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - `src/` is the React app (Vite, TypeScript, Tailwind v4, `@xyflow/react` for the canvas, zustand for state, Radix primitives for tooltips and dialogs).
 - `src/tree.ts` holds all tree logic as pure functions over `Conversation`.
 - `src/store.ts` holds the state, the streaming, and the saving.
+- `src/deliver.ts` holds the prompt of the split into points and the tree exports (Markdown, JSON Canvas), as pure functions.
 - The web app owns the conversation state. It saves the whole conversation with `PUT` after changes. The server never edits a conversation.
 
 ## Engineering rules
@@ -64,6 +65,7 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - Cards can be **folded** to one line, and a card can **hide its branches** (the whole subtree below it), so a big tree stays readable.
 - **Clips**: the user marks whole answers or selected excerpts, from any branch, for the final output.
 - The **Output** tab lists the clips in order, lets the user reorder and remove them, copy them as markdown, or ask the model to combine them into one final document.
+- **Branch states**: a branch is open, chosen or rejected (see "Decide and deliver").
 
 ### Model context
 
@@ -115,8 +117,9 @@ The numbers are computed from the tree, never stored.
 - `GET /api/health` in demo mode carries `demo.suggestedPrompt`, the sample's first question.
   The start screen offers it as a "Try: ..." button.
 - Each demo answer streams in small pieces over about two seconds. It is chosen by these rules, first match wins:
-  1. Combine: the sample's combined document when every collected item comes from the sample (its text, ignoring whitespace, is found in one of the sample's recorded answers).
-     Otherwise a demo document that says demo mode does not call a model, then the collected items in order, each under a short heading with its branch.
+  1. Combine: the sample's combined document when every collected item comes from the sample (its text, ignoring whitespace, is found in one of the sample's recorded answers), with its source markers renumbered to the request's pieces.
+     Otherwise a demo document that says demo mode does not call a model, then the collected items in order, each under a short heading with its branch and ending with its source marker.
+     The split into points: the points in `server/demo/script.json` (`checklist`, written from the sample's four collected answers) when every piece is one of the sample's clips, renumbered to the request's pieces; otherwise the paragraphs of each piece as points, with the piece's branch as the topic.
   2. The Ask each rewrite: a JSON array with one prompt per option.
      When the question says "each" (or "each one", "each option", "each of them"), the first of those words is replaced with the option title ("What does each cost?" becomes "What does Trains cost?"); otherwise the prompt is "For <option>, <question>" with the question's first letter in lower case.
      When the question equals the sample's Ask each question, the sample's recorded prompts instead.
@@ -176,6 +179,29 @@ The numbers are computed from the tree, never stored.
 - Each thread has its own unsent draft. Text typed for one card never moves to another card. A discarded branch takes its draft with it. Drafts are kept in the browser's local storage, so they survive a reload.
 - Clearing a title and confirming cancels the rename.
 
+### Decide and deliver
+
+- A branch's state is `BranchDecision` (`shared/api.ts`): `open` (the default, also for threads saved before states existed), `chosen` or `rejected`, the last two with a one-line `reason` ("" when none, at most 200 characters, line breaks become spaces).
+  Transitions: `chooseBranch`, `rejectBranch`, `reopenBranch` (drops the reason), `setDecisionReason` (only on chosen or rejected). Choosing or rejecting keeps a reason already typed.
+  The root and empty branches have no state (`decisionAllowed`).
+- The thread header of a branch with messages has the Open / Chosen / Rejected switch and, while chosen or rejected, the reason box (Enter or leaving saves, Escape puts back the saved reason).
+  The card header has a flag button (hover, or always on touch screens) with a menu; choosing a state there in the wide layout selects the card and puts the focus in its reason box.
+  A rejected card fades to 45% (its face and overview), and comes back to full strength on hover and while selected.
+- Combine numbers what it sends as pieces (`clipPieces`, or `pointPieces` for ticked points) and asks the model to end every part with `<!-- sources: 1, 3 -->`.
+  `startOutputFrom` stores `output.sources`: the pieces' branches (`refs`) and a fingerprint of each source branch (`branchVersion`, over its turns' ids, statuses, prompts and answers).
+  `documentParts` splits the document at the markers (a marker still arriving is hidden); each part shows links to its branches.
+  `changedSources` lists source branches whose fingerprint changed or that were deleted; their parts say "May be out of date" and a note above the document offers Combine again.
+  Documents saved before sources existed show no links. Copy, Download and Print use the document without markers (`cleanDocument`).
+- Checklist combine: Pick points first sends the numbered pieces with `CHECKLIST_SYSTEM` (`src/deliver.ts`) and expects a JSON array of `{topic, point, pieces}`; `parseChecklist` keeps valid points and drops piece numbers out of range.
+  The run is the named state `ChecklistRun` in the store (`idle`, `splitting`, `failed`); the reply is collected silently. The points are stored in `conversation.checklist` with the clip ids they were split from, all ticked.
+  While a checklist matches the clips (`checklistOutdated` false) and has a ticked point, Combine writes from the ticked points only (the button says how many). When the clips change, the points are greyed out with a note and Combine uses the clips again.
+  Show what will be sent lists the exact system prompt and message of the Combine call and, while there are no usable points, of the split.
+- The decision record (`decisionRecord`) is built from the states with no model call: chosen branches, rejected branches, and open questions (open branches with an answer that are not an ancestor of a chosen branch and not inside a rejected one), each with its reason or the last question asked.
+  It is shown in the Output tab once a state exists. Add to the output (`output.decisionRecord`, `included` or `left_out`) appends it to Copy clips, the document's Copy, Download and Print.
+- Export: the document as Markdown (Download) or PDF (Print or save as PDF opens the browser's print dialog for the rendered document alone, in a hidden frame with a plain print style; no PDF library).
+  The whole tree as Markdown (`treeMarkdown`: every card in tree order under `## <path number> <title> (<state>)`, where it branches from, its reason, its turns, then the decision record) and as JSON Canvas 1.0 (`jsonCanvas`: one text node per card, laid out left to right, every card including hidden ones, an edge per branch labelled with the message it leaves after, chosen cards preset color 4 and rejected 1).
+  Headings inside answers are moved three levels down (`shiftHeadings`) so they nest under the card's headings.
+
 ### Import chats
 
 - `src/importChats.ts` reads ChatGPT (`mapping` of nodes with `parent`; `children` is ignored because newer exports drop it), Claude (`chat_messages` with `parent_message_uuid` since 2026, otherwise one line by time) and Open WebUI (`chat.history.messages` with `parentId`) exports into one message shape, then builds conversations. Every field is optional.
@@ -192,7 +218,7 @@ The numbers are computed from the tree, never stored.
 - The top bar's terminal button (wide layout) and Send to coding agent in the Output tab start select mode; from the Output tab the output is included from the start.
 - The flow is the named state `HandoffState` in `src/store.ts`: `idle`, `selecting`, `composing` (dialog open), `sending`, `sent`, `failed`, and every step is a named function (`startSelecting`, `togglePickedCard`, `togglePickedBranch`, `openComposer`, `closeComposer`, `sendHandoff`, `retryHandoff`, `cancelHandoff`). A flow belongs to one conversation; another open conversation sees `idle`.
 - In select mode a click on a card picks or unpicks it instead of opening it, and the card's row buttons are hidden. Select branch picks the card and every card below it, or unpicks them when all are picked.
-- The document is built in the browser by `handoffDocument` in `src/tree.ts`, so the preview is exactly what is sent: the optional instruction, a short header, the output when included (the combined document when it has text, else the clips), then for every picked card the turns on its path from the root and its own turns. Each turn is written once, cards in tree order, each under a heading with its path number and where it branches from. Only turns with an answer are written. Nothing picked and no output is refused.
+- The document is built in the browser by `handoffDocument` in `src/tree.ts`, so the preview is exactly what is sent. In order: a short header with the first question; `## Excerpts` with the output when included (the combined document with each part tagged with its branches, else the clips each tagged with its branch) and the turns of the picked cards: by default every picked card's turns on its path from the root and its own, each shared turn written once; with the dialog's switch "Only the picked cards' own messages" (`cardTurns: "own"`, off by default) only their own turns (cards in tree order, each tagged with its path number and where it branches from, only turns with an answer; turns the person left out of a card's context are still written, because the hand-off is the record; a card that starts from a summary brings its summary text, marked as a summary of the path it replaced, and its path above is not written, as in its context); `## Constraints` (the dialog's constraints box, one per line); `## Decided`, `## Rejected options (do not bring these back)` and `## Open questions (ask the user, do not guess)` from the branch states; `## Task` last (the task box, or a line asking the agent to ask the user). Nothing picked, no output and no states is refused.
 - opencode (`POST /api/handoff/opencode`): a new normal session (opencode's default agent, no permission overrides) with `location.directory` set to the project folder, never deleted. Context only posts the document with `resume: false` (it waits in the session inbox, no model call); Send and start posts it as a normal prompt. Demo mode and a missing `OPENCODE_URL` report the target as not configured in `GET /api/health`.
 - Claude Code (`POST /api/handoff/file`): the server writes `.prompt-tree/context-<date-time>.md` inside the typed folder (absolute or `~/`, must exist, never created), creates only that folder and file, never overwrites (a taken name gets a number), and appends `.prompt-tree/` to the project's `.gitignore` only when the person ticks the box. The command is `cd <folder> && claude "$(cat <file>)"`, or, above 100,000 bytes (one shell argument is limited to 128 KiB on Linux), a prompt that asks Claude Code to read the file.
 - The project folder is remembered in the browser. Failures show the server's reason (not configured, not reachable, wrong password, folder missing).

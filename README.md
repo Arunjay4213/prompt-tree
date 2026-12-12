@@ -167,17 +167,36 @@ Both keep what the model sees for every message exactly the same.
 **Add to output** under an answer saves the whole answer, and a text selection saves an excerpt.
 The Output tab lists what you saved.
 You can reorder, remove or copy the items, add an optional instruction, and press **Combine into one document** to have the model write the final text.
-The result can be copied or downloaded as a `.md` file.
+The result can be copied, downloaded as a `.md` file, or printed and saved as PDF with the browser's own print dialog.
+
+Each part of the combined document ends with links to the branches it came from; a click goes to that card.
+When one of those branches changes later (a new message, a retry), the document says which parts may be out of date and offers Combine again.
+
+**Pick points first** is an optional step before Combine: the model splits what you collected into short points, grouped by topic, each with the branch it came from.
+You tick the points you want, and Combine then writes the document from the ticked points only.
+Show what will be sent, under the buttons, shows the exact text of each model call before it runs.
 
 ![The Output tab in reading mode with collected answers, the combine instruction, and the combined document below them](docs/output.png)
+
+### Deciding
+
+A branch can be open, chosen or rejected, with an optional one-line reason.
+Set it with the Open, Chosen and Rejected switch under the branch's title, or with the flag button on the card's header (shown on hover), which then puts the cursor in the reason box.
+A chosen card shows a small check, a rejected card a cross, and a rejected card fades on the canvas; it is never hidden, and Open brings it back.
+
+Once something is chosen or rejected, the Output tab shows a decision record built from the states and reasons, without a model call: what was decided, the options that were rejected and why, and the open questions (open branches that are not on the way to a chosen one).
+Add to the output puts it at the end of what is copied, downloaded and printed.
+
+The Output tab can also export the whole tree: as one Markdown file (every card under a heading with its path number, title and state), or as a JSON Canvas file (jsoncanvas.org) that opens in Obsidian and other canvas tools.
 
 ### Send to a coding agent
 
 When the tree has worked something out, you can hand it to a coding agent as its starting context.
 Press the terminal button in the top bar (or Send to coding agent in the Output tab), then click the cards you want.
 Select branch on a card picks it and every card below it, and one switch adds the output (the combined document, or the collected clips).
-Send to coding agent opens a dialog with an optional instruction, a preview of the markdown document, and its size in characters and rough tokens.
-For every picked card the document holds the questions and answers on its path from the first question, each shared turn written once, in tree order.
+Send to coding agent opens a dialog with an optional task and optional constraints (one per line), a preview of the markdown document, and its size in characters and rough tokens.
+The document is short and ordered for an agent: the first question, then the excerpts (the output, and the questions and answers of the picked cards on their path from the first question, each shared turn once), each tagged with the branch it came from; the constraints; the decisions with their reasons; the rejected options with theirs, so the agent does not bring them back; the open questions, marked "ask the user, do not guess"; and the task last.
+The switch "Only the picked cards' own messages" leaves out the turns above them, for a shorter document.
 
 - **opencode**: with `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set, prompt-tree creates a new session in your `opencode serve` for the project folder you type, with your normal agent and tools, and keeps it.
   Send as context only queues the document without calling a model; it reaches the agent with your first message in that session.

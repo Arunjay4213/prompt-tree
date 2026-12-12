@@ -10,7 +10,10 @@ import type { Conversation } from "../../shared/api";
 import { DEMO } from "../env";
 import { PROJECT_ROOT } from "../paths";
 
-export type Sample = { conversation: Conversation; askEachQuestion: string | null };
+// One recorded point of the split into points; `pieces` are the sample's clip numbers (from 1).
+export type RecordedPoint = { topic: string; point: string; pieces: number[] };
+
+export type Sample = { conversation: Conversation; askEachQuestion: string | null; checklist: RecordedPoint[] };
 
 function readJson(name: string): unknown {
   return JSON.parse(readFileSync(join(PROJECT_ROOT, "server", "demo", name), "utf8"));
@@ -29,13 +32,17 @@ function loadSample(): Sample | null {
     return null;
   }
   let askEachQuestion: string | null = null;
+  let checklist: RecordedPoint[] = [];
   try {
-    const question = (readJson("script.json") as { askEach?: { question?: unknown } }).askEach?.question;
+    const script = readJson("script.json") as { askEach?: { question?: unknown }; checklist?: { points?: unknown } };
+    const question = script.askEach?.question;
     if (typeof question === "string") askEachQuestion = question;
+    if (Array.isArray(script.checklist?.points)) checklist = script.checklist.points as RecordedPoint[];
   } catch {
-    // Without script.json, Ask each in demo mode always builds its prompts from the question.
+    // Without script.json, Ask each in demo mode always builds its prompts from the question,
+    // and the split into points uses the paragraphs of the pieces.
   }
-  return { conversation, askEachQuestion };
+  return { conversation, askEachQuestion, checklist };
 }
 
 export const SAMPLE: Sample | null = DEMO ? loadSample() : null;

@@ -334,3 +334,31 @@
 .pt-card[data-pick] .pt-row-text {
   padding-right: 0;
 }
+
+/* Branch states. A rejected card fades (it is never hidden) and comes back to full strength on
+   hover and while selected. The state menu's flag button shows on hover, while its menu is open,
+   and always on touch screens, which have no hover. */
+.pt-card[data-decision="rejected"] .pt-face > *,
+.pt-card[data-decision="rejected"] .pt-overview > * {
+  opacity: 0.45;
+  transition: opacity 150ms ease;
+}
+.pt-card[data-decision="rejected"]:hover .pt-face > *,
+.pt-card[data-decision="rejected"][data-path-state="selected"] .pt-face > *,
+.pt-card[data-decision="rejected"][data-path-state="selected"] .pt-overview > * {
+  opacity: 1;
+}
+.pt-decision-btn {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.pt-card:hover .pt-decision-btn,
+.pt-decision-btn:focus-visible,
+.pt-decision-btn[data-state="open"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .pt-decision-btn {
+    opacity: 1;
+  }
+}
