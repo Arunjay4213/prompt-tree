@@ -20,11 +20,15 @@ The quality bar for the interface is https://arunjay.dev/blamingo, and the visua
 - Keys live in `.env`. Never read, print, or commit `.env`.
 - Models come from providers. A provider is active when its key (or base URL) is set in `.env`; see "Models and providers" below.
 - `PORT` overrides the server port (the Vite proxy follows it).
+- `npx prompt-tree-app` (or `bunx prompt-tree-app`) runs `bin/prompt-tree.mjs`, built from `server/cli.ts` by `tools/build-package.mjs` (`pnpm build`, and the `prepare` script). Every dependency is bundled, so the published package has none; all packages are devDependencies.
+- The command reads provider keys from the environment, finds a running Ollama, starts in demo mode when neither is there (and prints the one line that adds a key), takes the next free port when 8787 is taken, opens the browser unless `--no-open`, and stops on Ctrl+C.
+- Data folder: a run from the repo keeps conversations in `data/` as before; the command keeps them in the per-user folder (`server/paths.ts`), because the npx cache can be replaced at any time. Existing files are never moved.
+- Scripts stay plain Node, so they run in cmd and PowerShell too.
 
 ## Layout of the code
 
 - `shared/api.ts` is the contract: the conversation data shapes and the HTTP API. Read it first.
-- `server/` is a small Hono server: a stateless streaming proxy to the model providers plus a JSON file store (`data/conversations/<id>.json`, or `data/demo/<id>.json` in demo mode).
+- `server/` is a small Hono server: a stateless streaming proxy to the model providers plus a JSON file store (`data/conversations/<id>.json`, or `data/demo/<id>.json` in demo mode; under the per-user folder instead when started with the `prompt-tree` command).
 - `server/providers/` has one file per provider. Each exports the same small function shape, so adding a provider is adding one file and one line in the registry.
 - `src/` is the React app (Vite, TypeScript, Tailwind v4, `@xyflow/react` for the canvas, zustand for state, Radix primitives for tooltips and dialogs).
 - `src/tree.ts` holds all tree logic as pure functions over `Conversation`.
@@ -77,7 +81,7 @@ The numbers are computed from the tree, never stored.
 
 ### Models and providers
 
-- Providers: `openai` (OpenAI Responses API), `anthropic` (Claude, Messages API), `compatible` (any OpenAI-compatible Chat Completions endpoint, for example OpenRouter, Ollama, LM Studio, Groq, or Gemini's compatible endpoint), `opencode` (a local opencode V2 server the person runs with `opencode serve`), and `demo` (recorded and sample answers, see "Demo mode" below).
+- Providers: `openai` (OpenAI Responses API), `anthropic` (Claude, Messages API), `compatible` (any OpenAI-compatible Chat Completions endpoint, for example OpenRouter, Ollama, LM Studio, Groq, or Gemini's compatible endpoint), `ollama` (a running Ollama found at startup on its default address or `OLLAMA_HOST`, every installed model offered, skipped when `COMPATIBLE_BASE_URL` already points at it), `opencode` (a local opencode V2 server the person runs with `opencode serve`), and `demo` (recorded and sample answers, see "Demo mode" below).
 - A model id is `<provider>:<model name>`, for example `openai:gpt-6-luna` or `anthropic:claude-opus-5-5`.
 - `.env` decides what is available: `OPENAI_API_KEY` with optional `OPENAI_MODELS`; `ANTHROPIC_API_KEY` with optional `ANTHROPIC_MODELS`; `COMPATIBLE_BASE_URL` with `COMPATIBLE_MODELS`, optional `COMPATIBLE_API_KEY` and `COMPATIBLE_NAME`. `OPENCODE_URL` and `OPENCODE_PASSWORD` (the opencode server's own password) with optional `OPENCODE_MODELS`; `DEFAULT_MODEL` picks the default.
 - The opencode provider never sees a model login: opencode holds the person's access (a ChatGPT plan, Copilot, API keys, local models) and prompt-tree only talks to its local server. Each request uses a fresh opencode session with every tool denied, sends the branch's history as one transcript prompt, and deletes the session afterwards. prompt-tree gives opencode a plain chat agent of its own (a file in the work folder it uses for sessions), so opencode's coding instructions are replaced. Sessions are titled `prompt-tree request`, and leftovers with that title are removed at startup.
@@ -157,6 +161,17 @@ The numbers are computed from the tree, never stored.
 - The same excerpt cannot be added twice. Retrying a turn removes that turn's excerpt clips, because their text came from the old answer.
 - Each thread has its own unsent draft. Text typed for one card never moves to another card. A discarded branch takes its draft with it. Drafts are kept in the browser's local storage, so they survive a reload.
 - Clearing a title and confirming cancels the rename.
+
+### Import chats
+
+- `src/importChats.ts` reads ChatGPT (`mapping` of nodes with `parent`; `children` is ignored because newer exports drop it), Claude (`chat_messages` with `parent_message_uuid` since 2026, otherwise one line by time) and Open WebUI (`chat.history.messages` with `parentId`) exports into one message shape, then builds conversations. Every field is optional.
+- Hidden messages (system, memory, custom instructions, reasoning, browsing results) are left out; their children hang from the nearest shown ancestor. Code and code output are kept as fenced blocks. Images and files become a placeholder line; a message is never dropped for being only a file.
+- A turn is a prompt and the line of answer messages after it. The line the person last looked at (ChatGPT `current_node`, Open WebUI `currentId`, else the newest leaf) continues each card; every other version (an edit or a regenerated answer) is a branch card after the previous turn, ordered by time. A regenerated answer's branch repeats the prompt and is titled `Other answer: <prompt>`.
+- A tree has one first card, so other versions of the very first message become separate conversations `<title>, version N` with ids `<id>-vN`.
+- A prompt with no answer in the file is a `failed` turn with the reason "This message has no answer in the imported file."
+- The conversation id is `<source>-<source id>` (or a hash of the source id), so a second import finds it: such chats show as already imported and the save uses `X-Base-Version: new`, which the server refuses for an existing file.
+- Imported conversations have `imported: { source, sourceId, importedAt }`, titles with source `user` (never retitled), and turn models `<source>:<model>`, shown as the model name and never sent (retry and new messages use an available model).
+- The file is parsed in a worker (`src/importWorker.ts`), so the page keeps drawing; only picked chats are built and saved, one at a time. The server's list keeps each file's summary until the file changes, so thousands of imported conversations do not slow the sidebar.
 
 ### Send to a coding agent
 

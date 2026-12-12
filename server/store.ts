@@ -4,7 +4,7 @@
 // conversations never mix with real ones. The folder is chosen once at startup from the mode.
 // The server stores each conversation exactly as the web app sent it and never edits it.
 
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationSummary } from "../shared/api";
 import { SAMPLE } from "./demo/sample";
@@ -19,18 +19,34 @@ function conversationPath(id: string): string {
   return join(CONVERSATIONS_DIR, `${id}.json`);
 }
 
+// The summary of each file as last read, by file name, with the file's change time and size when it
+// was read. An imported history can be thousands of files, so the list reads only files that changed.
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: ConversationSummary }>();
+
+async function readSummary(name: string): Promise<ConversationSummary> {
+  const path = join(CONVERSATIONS_DIR, name);
+  const { mtimeMs, size } = await stat(path);
+  const cached = summaryCache.get(name);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.summary;
+  const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+  const { id, title, updatedAt, imported } = parsed as Record<string, unknown>;
+  if (typeof id !== "string" || typeof title !== "string" || typeof updatedAt !== "number") {
+    throw new Error("missing id, title or updatedAt");
+  }
+  const source = (imported as { source?: unknown } | undefined)?.source;
+  const summary: ConversationSummary = { id, title, updatedAt };
+  if (source === "chatgpt" || source === "claude" || source === "openwebui") summary.imported = source;
+  summaryCache.set(name, { mtimeMs, size, summary });
+  return summary;
+}
+
 export async function listConversations(): Promise<ConversationSummary[]> {
   await mkdir(CONVERSATIONS_DIR, { recursive: true });
   const names = (await readdir(CONVERSATIONS_DIR)).filter((name) => name.endsWith(".json"));
   const summaries: ConversationSummary[] = [];
   for (const name of names) {
     try {
-      const parsed: unknown = JSON.parse(await readFile(join(CONVERSATIONS_DIR, name), "utf8"));
-      const { id, title, updatedAt } = parsed as Record<string, unknown>;
-      if (typeof id !== "string" || typeof title !== "string" || typeof updatedAt !== "number") {
-        throw new Error("missing id, title or updatedAt");
-      }
-      summaries.push({ id, title, updatedAt });
+      summaries.push(await readSummary(name));
     } catch (err) {
       console.warn(`Skipping unreadable conversation file ${name}: ${(err as Error).message}`);
     }

@@ -73,6 +73,10 @@ export type FinalOutput = {
   model: string | null; // id of the model that wrote the document (ModelInfo.id); null when saved before this existed
 };
 
+// Where an imported conversation came from (src/importChats.ts). Conversations made here have none.
+export type ImportSource = "chatgpt" | "claude" | "openwebui";
+export type ImportInfo = { source: ImportSource; sourceId: string; importedAt: number };
+
 export type Conversation = {
   id: string; // must match CONVERSATION_ID_PATTERN
   title: string;
@@ -82,9 +86,11 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  imported?: ImportInfo; // set on conversations brought in with Import chats; absent otherwise
 };
 
-export type ConversationSummary = { id: string; title: string; updatedAt: number };
+// imported: the app the conversation was imported from, when it was imported.
+export type ConversationSummary = { id: string; title: string; updatedAt: number; imported?: ImportSource };
 
 export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 

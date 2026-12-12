@@ -30,7 +30,8 @@
     "node": ">=22"
   },
   "bin": {
-    "prompt-tree": "bin/prompt-tree.mjs"
+    "prompt-tree": "bin/prompt-tree.mjs",
+    "prompt-tree-app": "bin/prompt-tree.mjs"
   },
   "files": [
     "bin/",

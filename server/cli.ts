@@ -125,7 +125,7 @@ function openBrowser(url: string): boolean {
 // The one line that turns on real models, in the syntax of the shell the person is most likely using.
 function keyLine(): string {
   return process.platform === "win32"
-    ? '  PowerShell:  $env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app\n  cmd:         set OPENAI_API_KEY=sk-... && npx prompt-tree-app'
+    ? '  PowerShell:  $env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app\n  cmd:         set "OPENAI_API_KEY=sk-..." && npx prompt-tree-app'
     : "  OPENAI_API_KEY=sk-... npx prompt-tree-app";
 }
 

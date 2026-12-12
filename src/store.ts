@@ -385,7 +385,7 @@ function saveNow(id: string, keepalive = false) {
       baseVersions.set(id, stamped.updatedAt);
       clearRetryTimer(slot);
       if (!get().conversations[id]) return; // deleted while saving
-      const summary = { id, title: stamped.title, updatedAt: stamped.updatedAt };
+      const summary = { id, title: stamped.title, updatedAt: stamped.updatedAt, ...(stamped.imported ? { imported: stamped.imported.source } : {}) };
       set((s) => ({ list: [summary, ...s.list.filter((c) => c.id !== id)] }));
       if (!unsaved.has(id)) setSaveState(id, SAVED);
     } catch {
