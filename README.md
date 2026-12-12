@@ -6,6 +6,9 @@ In a normal chat, every side question lands in the same thread, and the model re
 Here you start a branch for each side question, and each branch sends the model only its own path back to the first question.
 When you are done, you collect the best answers and excerpts from any branch and combine them into one final document.
 
+It runs on your machine with your own OpenAI, Anthropic, OpenRouter, Ollama or other OpenAI-compatible keys or endpoints, or through a local opencode server.
+To look around first, [demo mode](#try-it-in-one-minute) needs no API key and replays a recorded conversation.
+
 ![A question about adding search to a Postgres app gets an answer with three options. One follow-up question is sent to all three with Ask each, and three cards answer at the same time. A branch is opened and shows the whole conversation above it. Answers are added to the output and combined into one document.](docs/demo.gif)
 
 - Decide per message whether it continues the current card or starts a new branch, and move messages between cards later.
@@ -15,7 +18,9 @@ When you are done, you collect the best answers and excerpts from any branch and
 
 ## Try it in one minute
 
-You need Node 22 or newer and pnpm (`npm install -g pnpm` if you do not have it).
+You need Node 22 or newer and pnpm.
+If `pnpm -v` does not print a version, install pnpm with `npm install -g pnpm`.
+If that fails with `EACCES` (common when Node came from a Linux package manager), use one of the other ways on [pnpm.io/installation](https://pnpm.io/installation).
 
 ```sh
 git clone https://github.com/Arunjay4213/prompt-tree.git
