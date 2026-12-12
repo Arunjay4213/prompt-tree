@@ -160,10 +160,11 @@ export function registerExplorationTools(server: McpServer, helpers: Helpers): v
     {
       title: "Bring the person in on a decision",
       description:
-        "Open an exploration in the person's prompt-tree when a decision belongs to them: a real choice between approaches with trade-offs they should own " +
-        "(architecture, data model, a library, scope, user-facing behaviour), where you would otherwise pick for them. " +
-        "prompt-tree writes a card with your question and context and one branch card per option with your case for it; no model call. " +
-        "The person can ask follow-ups in any option, compare them, mark options chosen or rejected with reasons, and send the decision back. " +
+        "Use this instead of writing options in your reply. When you are about to list two or more approaches for the person to pick from " +
+        "(architecture, data model, a library, scope, user-facing behaviour, how something reaches the user), open an exploration: " +
+        "prompt-tree puts your question, context and one card per option with your case into the person's tree (no model call), " +
+        "where they can ask follow-ups in any option, compare them, mark options chosen or rejected with reasons, and send the decision back to you. " +
+        "A list of options in your reply ends your turn without an answer; this keeps you working once they decide. " +
         "Do NOT use it for a question with one sensible answer, a yes/no confirmation, or a missing fact: just ask in the terminal. " +
         "After it returns, give the person the link in one line, then call wait_for_decision with the id and wait; do not guess the answer meanwhile.",
       inputSchema: z.object({

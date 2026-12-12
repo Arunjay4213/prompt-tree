@@ -46,7 +46,7 @@ const INSTRUCTIONS = [
   "Use it when the person refers to something they worked out, decided or discussed in prompt-tree, or to explore a side question without filling your own context (ask_in_branch).",
   "Start with list_conversations or search_tree, then read_outline to see the cards, then read_branch for the full text of one card.",
   "Before planning work from a conversation, read_decisions gives what the person chose and rejected, with reasons, and the open questions.",
-  "When a real choice between approaches belongs to the person, open_exploration puts it in their tree and wait_for_decision waits for their answer; list_explorations shows explorations still waiting.",
+  "When you would list options for the person to choose between, call open_exploration instead of writing them in your reply, then wait_for_decision until they answer; list_explorations shows explorations still waiting.",
 ].join(" ");
 
 // " · <address>": the web address that opens the person's prompt-tree at this conversation (and card),

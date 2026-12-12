@@ -176,7 +176,8 @@ function Compose({ conv, e, flow }: { conv: Conversation; e: Exploration; flow: 
       {cards.length > 0 && (
         <section className="mt-4">
           <Label>Include cards in full (optional)</Label>
-          <div className="mt-1 flex flex-col">
+          {/* A big exploration lists many cards; they scroll inside their own box so the preview stays in view. */}
+          <div className="scroll-y mt-2 flex max-h-[172px] flex-col overflow-y-auto rounded-cell border border-line-soft px-1 py-1">
             {cards.map((id) => {
               const thread = tree.findThread(conv, id)!;
               return (

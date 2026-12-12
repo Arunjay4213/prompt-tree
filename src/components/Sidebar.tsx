@@ -262,11 +262,18 @@ const Row = memo(function Row({
         >
           <span className="block truncate text-[13.5px] leading-[1.3] font-medium tracking-[-0.005em]">{title}</span>
           {alert === "none" ? (
-            <span className="label-sm mt-1 flex items-center gap-2">
-              {live && <LiveDot />}
-              <AskMark ask={ask} />
-              <span className="truncate">{meta}</span>
-            </span>
+            <>
+              {/* A waiting exploration gets its own line, so the time below it is never cut. */}
+              {ask !== "none" && (
+                <span className="label-sm mt-1 flex items-center gap-2">
+                  <AskMark ask={ask} />
+                </span>
+              )}
+              <span className="label-sm mt-1 flex items-center gap-2">
+                {live && <LiveDot />}
+                <span className="truncate">{meta}</span>
+              </span>
+            </>
           ) : (
             <span className="label-sm mt-1 flex items-center gap-2 text-fail" data-testid="row-alert">
               <span className="dot bg-fail" aria-hidden />
