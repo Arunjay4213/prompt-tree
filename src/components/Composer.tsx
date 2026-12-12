@@ -1,11 +1,11 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Thread } from "../../shared/api";
-import { askEach, branchFromLastTurn, branchOff, continueHere, selectModels, selectOpenConversation, setDraft, useStore } from "../store";
+import { askEach, branchFromLastTurn, branchOff, continueHere, selectOpenConversation, setDraft, useStore } from "../store";
 import { answerOptions, offeredOptions, refersToEach } from "../text";
 import * as tree from "../tree";
 import { useLayout } from "./layout";
-import { ModelPicker } from "./ModelPicker";
+import { Answerer, selectAnswererShown } from "./ProjectPicker";
 import { Button, LiveDot } from "./ui";
 
 // What the composer can do for the selected thread.
@@ -91,7 +91,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
   // A draft that asks about each option brings up Ask each even when the last prompt did not ask for options.
   const options = splitting ? splitOptions : offered.length > 0 ? offered : refersToEach(draft) ? detected : NO_OPTIONS;
   const ref = useRef<HTMLTextAreaElement>(null);
-  const pickerShown = useStore((s) => selectModels(s).length > 1);
+  const pickerShown = useStore(selectAnswererShown);
   // Compact (a phone): no key hints (no keyboard shortcuts on a touch screen), and the model picker
   // gets a row of its own above the buttons, so its name is never cut to a letter.
   const compact = useLayout() === "compact";
@@ -216,7 +216,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
         </div>
         {compact && pickerShown && mode !== "splitting" && (
           <div className="mt-2 flex min-w-0">
-            <ModelPicker className="-ml-2 max-w-full" />
+            <Answerer className="-ml-2 max-w-full" />
           </div>
         )}
         <div ref={rowRef} className={`@container flex items-center gap-3 ${compact && pickerShown ? "mt-2" : "mt-3"}`}>
@@ -227,7 +227,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
                 <span className="truncate">Splitting across {options.length} options</span>
               </span>
             ) : (
-              pickerShown && !compact && <ModelPicker className="-ml-2 max-w-[min(100%,40cqw)]" />
+              pickerShown && !compact && <Answerer className="-ml-2 max-w-[min(100%,40cqw)]" />
             )}
           </div>
           <div ref={rightRef} className="flex shrink-0 items-center gap-2">

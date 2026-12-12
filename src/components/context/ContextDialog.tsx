@@ -71,13 +71,24 @@ function ContextList({ conv, threadId }: { conv: Conversation; threadId: string 
   const sent = turns.filter((t) => t.state === "sent").length;
   const summaryAllowed = tree.summaryAllowed(conv, threadId);
   const long = plan.tokens >= tree.LONG_CONTEXT_TOKENS;
+  // A project conversation: the agent's session already holds the path; only the goal, the summary
+  // and the pins go with the new message.
+  const agent = conv.project !== undefined;
+  const sentNow = plan.system ? tree.roughTokens(plan.system) : 0;
 
   return (
     <>
       <Dialog.Title className="text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">What the next message sends</Dialog.Title>
       <p className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">
         <LabelSm className="num mr-2 text-fg">{numbers[threadId]}</LabelSm>
-        {tree.threadTitle(thread)}. Everything below goes to the model, in this order, with your next message from this card.
+        {agent ? (
+          <>
+            {tree.threadTitle(thread)}. A coding agent answers this card. Its session in opencode already holds the path below and the files it read. Your next
+            message goes to that session, with the goal, a summary start and the pins sent along with it, clearly marked.
+          </>
+        ) : (
+          <>{tree.threadTitle(thread)}. Everything below goes to the model, in this order, with your next message from this card.</>
+        )}
       </p>
 
       {long && (
@@ -141,7 +152,7 @@ function ContextList({ conv, threadId }: { conv: Conversation; threadId: string 
 
       <section className="mt-5" data-testid="context-path">
         <div className="flex items-center justify-between gap-4">
-          <Label>{summary ? "Messages after the summary" : "Path from the first question"}</Label>
+          <Label>{agent ? "In the agent's session" : summary ? "Messages after the summary" : "Path from the first question"}</Label>
           <LabelSm className="shrink-0 text-muted">Tokens</LabelSm>
         </div>
         {turns.length === 0 ? (
@@ -159,25 +170,34 @@ function ContextList({ conv, threadId }: { conv: Conversation; threadId: string 
                       {item.thread.id === threadId && <span className="shrink-0 text-[13px] text-muted">This card</span>}
                     </div>
                   )}
-                  <TurnRow threadId={threadId} item={item} />
+                  <TurnRow threadId={threadId} item={item} agent={agent} />
                 </li>
               );
             })}
           </ul>
         )}
+        {agent && turns.length > 0 && (
+          <p data-testid="context-agent-note" className="mt-2 text-[13px] leading-[1.5] text-pretty text-muted">
+            Leaving a message out is not offered here: the agent's session holds the whole path and cannot forget part of it. To ask without a later message,
+            branch from the message before it.
+          </p>
+        )}
       </section>
 
       <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p data-testid="context-total" className="text-[14px] leading-[1.5] font-medium text-fg">
-          Total {aboutTokens(plan.tokens)}, plus your new message
+          {agent ? `Sent now: ${sentNow > 0 ? `${aboutTokens(sentNow)} of goal, summary and pins, plus ` : ""}your new message` : `Total ${aboutTokens(plan.tokens)}, plus your new message`}
         </p>
-        {turns.length > 0 && (
+        {turns.length > 0 && !agent && (
           <span className="text-[13px] text-muted">
             {plural(sent, "message")} of {turns.length} sent{pins.length > 0 ? `, ${plural(pins.length, "pin")}` : ""}
           </span>
         )}
       </div>
-      <p className="mt-1 text-[12.5px] leading-[1.45] text-muted">Token counts are estimates: about four characters per token.</p>
+      <p className="mt-1 text-[12.5px] leading-[1.45] text-muted">
+        {agent ? `The model also reads the session: the path, ${aboutTokens(plan.tokens - sentNow)}, and the files the agent read. ` : ""}Token counts are estimates: about four
+        characters per token.
+      </p>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <Button
@@ -199,7 +219,7 @@ function ContextList({ conv, threadId }: { conv: Conversation; threadId: string 
   );
 }
 
-function TurnRow({ threadId, item }: { threadId: string; item: Extract<tree.ContextItem, { kind: "turn" }> }) {
+function TurnRow({ threadId, item, agent }: { threadId: string; item: Extract<tree.ContextItem, { kind: "turn" }>; agent: boolean }) {
   const leftOut = item.state === "left_out";
   const noAnswer = item.state === "no_answer";
   return (
@@ -218,7 +238,7 @@ function TurnRow({ threadId, item }: { threadId: string; item: Extract<tree.Cont
         )}
       </div>
       <LabelSm className="num w-10 shrink-0 pt-[3px] text-right text-muted">{noAnswer ? "0" : leftOut ? "0" : item.tokens.toLocaleString("en-US")}</LabelSm>
-      {noAnswer ? (
+      {agent ? null : noAnswer ? (
         <span className="w-[88px] shrink-0" aria-hidden />
       ) : (
         <Button

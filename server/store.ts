@@ -8,6 +8,7 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Conversation, ConversationSummary } from "../shared/api";
+import { PROJECT_SAMPLE } from "./demo/agent";
 import { SAMPLE } from "./demo/sample";
 import { MODE } from "./model";
 import { DATA_ROOT } from "./paths";
@@ -63,6 +64,8 @@ export async function seedDemoSample(): Promise<void> {
   if ((await readdir(CONVERSATIONS_DIR)).some((name) => name.endsWith(".json"))) return;
   const now = Date.now();
   await writeConversation(SAMPLE.conversation.id, { ...SAMPLE.conversation, createdAt: now, updatedAt: now });
+  // The recorded project conversation, a little older so the main sample stays first in the list.
+  if (PROJECT_SAMPLE !== null) await writeConversation(PROJECT_SAMPLE.id, { ...PROJECT_SAMPLE, createdAt: now - 1000, updatedAt: now - 1000 });
 }
 
 // Returns the raw JSON text, or null when there is no such conversation.

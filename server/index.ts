@@ -9,9 +9,10 @@ import { streamSSE } from "hono/streaming";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
-import type { CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
+import type { AgentAnswerRequest, AgentStreamEvent, CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
+import { AGENT_TARGET, agentAnswer, startWorkSession } from "./agent";
 import { treeEvents } from "./events";
-import { OPENCODE_TARGET, sendToOpencode, writeHandoffFile } from "./handoff";
+import { OPENCODE_TARGET, projectFolder, sendToOpencode, writeHandoffFile } from "./handoff";
 import { MCP_PATH, mountMcp, refuseNonLocal } from "./mcp";
 import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
@@ -33,6 +34,7 @@ const health: Health = {
   defaultModel: DEFAULT_MODEL,
   handoff: { opencode: OPENCODE_TARGET },
   mcp: { url: `http://127.0.0.1:${PORT}${MCP_PATH}` },
+  agents: { opencode: AGENT_TARGET },
 };
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
 
@@ -160,6 +162,53 @@ app.post("/api/handoff/opencode", handoffLimit, async (c) => {
   if (mode !== "context" && mode !== "start") return badRequest(c, 'mode must be "context" or "start".');
   if (typeof title !== "string") return badRequest(c, "title must be a string.");
   const outcome = await sendToOpencode(directory, text, mode, title);
+  return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
+});
+
+// ---------- Project conversations ----------
+
+app.post("/api/project/check", async (c) => {
+  const body = (await c.req.json().catch(() => undefined)) as { directory?: unknown } | undefined;
+  if (typeof body?.directory !== "string") return badRequest(c, "directory must be a string.");
+  const folder = await projectFolder(body.directory);
+  return folder.kind === "ok" ? c.json({ directory: folder.path }) : badRequest(c, folder.reason);
+});
+
+// Returns a readable problem with the request, or null when it is a valid AgentAnswerRequest.
+function agentRequestProblem(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return "Body must be a JSON object.";
+  const { directory, model, title, prompt, context, previous, transcript } = body as Record<string, unknown>;
+  if (typeof directory !== "string" || typeof model !== "string" || typeof title !== "string") return "directory, model and title must be strings.";
+  if (typeof prompt !== "string" || prompt.trim() === "") return "prompt must be a non-empty string.";
+  if (context !== undefined && typeof context !== "string") return "context must be a string.";
+  if (previous !== null) {
+    const { sessionId, userMessageId } = (previous ?? {}) as Record<string, unknown>;
+    if (typeof sessionId !== "string" || typeof userMessageId !== "string") return "previous must be null or { sessionId, userMessageId }.";
+  }
+  if (!Array.isArray(transcript)) return "transcript must be an array.";
+  for (const message of transcript as unknown[]) {
+    const { role, content } = (message ?? {}) as Record<string, unknown>;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string") return "Each transcript message needs a role and a content string.";
+  }
+  return null;
+}
+
+app.post("/api/agent/answer", async (c) => {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  const problem = agentRequestProblem(body);
+  if (problem !== null) return badRequest(c, problem);
+  const signal = c.req.raw.signal;
+  return streamSSE(c, async (stream) => {
+    await agentAnswer(body as AgentAnswerRequest, (event: AgentStreamEvent) => stream.writeSSE({ data: JSON.stringify(event) }), signal);
+  });
+});
+
+app.post("/api/agent/work", handoffLimit, async (c) => {
+  const parsed = await handoffBody(c);
+  if (parsed.kind === "bad") return badRequest(c, parsed.error);
+  const { directory, text, sessionId, userMessageId, title } = parsed.body as { directory: string; text: string; sessionId: unknown; userMessageId: unknown; title: unknown };
+  if (typeof sessionId !== "string" || typeof userMessageId !== "string" || typeof title !== "string") return badRequest(c, "sessionId, userMessageId and title must be strings.");
+  const outcome = await startWorkSession(directory, sessionId, userMessageId, title, text);
   return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
 });
 

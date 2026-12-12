@@ -21,6 +21,7 @@ export type Turn = {
   error: string | null;
   createdAt: number;
   model: string | null; // id of the model that answered (ModelInfo.id); null for turns saved before this existed
+  agent?: AgentTurn; // present when a coding agent answered (a project conversation); see the end of this file
 };
 
 // How a thread's card is drawn on the canvas.
@@ -106,6 +107,7 @@ export type Conversation = {
   checklist?: Checklist | null; // missing or null: no points were split out
   goal?: string; // what the person is trying to decide or make; "" or missing: no goal
   imported?: ImportInfo; // set on conversations brought in with Import chats; absent otherwise
+  project?: ProjectLink; // set when the conversation is tied to a project folder; see the end of this file
 };
 
 // ---------- Decide and deliver ----------
@@ -212,6 +214,7 @@ export type Health = {
   demo?: { suggestedPrompt: string };
   handoff: { opencode: OpencodeTarget };
   mcp?: { url: string }; // the MCP endpoint coding agents connect to; absent from servers older than it
+  agents?: { opencode: ProjectAgentTarget }; // project conversations; absent from servers older than them
 };
 
 export type SaveConflict = { error: string; currentUpdatedAt: number | null };
@@ -276,3 +279,90 @@ export type FileHandoffResult = { path: string; relativePath: string; directory:
 // learns at once that a coding agent added a branch. A tab that missed an event (asleep, or not yet
 // connected) learns it from the 409 of its next save.
 export type TreeEvent = { type: "agent_branch"; conversationId: string; updatedAt: number; threadId: string; title: string; client: string | null };
+
+// ---------- Project conversations ----------
+//
+// POST /api/project/check   body: ProjectCheckRequest -> ProjectCheckResult
+// POST /api/agent/answer    body: AgentAnswerRequest  -> text/event-stream of AgentStreamEvent
+// POST /api/agent/work      body: WorkSessionRequest  -> WorkSessionResult
+//
+// A conversation can be tied to a project folder. Its turns are then answered by a coding agent
+// (opencode) that works in that folder with read-only tools: read, glob and grep are allowed,
+// everything else is denied, and .env files cannot be read. Each branch is a session of the agent:
+// continuing a card prompts the session of its last answer with only the new message; a branch from
+// an earlier turn forks that session before the next message. Sessions are kept (they show in the
+// person's opencode session list), titled with the conversation title and the card's place.
+
+export type ProjectAgent = "opencode";
+
+// `directory` is the real absolute path the server checked when the conversation was tied.
+export type ProjectLink = { directory: string; agent: ProjectAgent };
+
+// Whether project conversations can be answered.
+// ready:          a local opencode server is configured; `models` are its ModelInfo ids, `url` its address.
+// demo:           demo mode: recorded agent answers, never a connection to opencode.
+// not_configured: no opencode server; `reason` says how to set it up.
+export type ProjectAgentTarget =
+  | { kind: "ready"; url: string; models: string[] }
+  | { kind: "demo" }
+  | { kind: "not_configured"; reason: string };
+
+// One tool call of the agent, as one short line ("read src/tide.js", "searched for RETRY_LIMIT").
+// running: called, no result yet. done: it returned. failed: it was refused or failed (`text` says so).
+export type AgentToolStatus = "running" | "done" | "failed";
+export type AgentToolLine = { id: string; text: string; status: AgentToolStatus };
+
+// Tokens and cost of one answer, summed over the agent's model calls for it (cost in US dollars).
+export type AgentUsage = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number };
+
+// How the session that answered a turn came about.
+// new:             the first turn of the conversation: a new session.
+// continued:       the session of the previous turn on the path, prompted with only the new message.
+// forked:          a fork of that session before its next message (a branch from an earlier turn, a
+//                  second branch from the same turn, or a retry).
+// from_transcript: there was no session to continue (the earlier turns were answered before the
+//                  conversation was tied, or the card starts from a summary): a new session that got
+//                  the path as text first.
+// rebuilt:         the previous turn's session no longer exists in opencode: a new session that got
+//                  the path as text first; the files the agent read before are not in it.
+export type AgentSessionOrigin = "new" | "continued" | "forked" | "from_transcript" | "rebuilt";
+
+// What the agent did for one turn. `sessionId` and `userMessageId` are from the same opencode
+// session (a fork has new message ids); both are null until the session is known.
+export type AgentTurn = {
+  agent: ProjectAgent;
+  access: "read_only";
+  sessionId: string | null;
+  userMessageId: string | null;
+  origin: AgentSessionOrigin | null;
+  tools: AgentToolLine[];
+  usage: AgentUsage | null;
+};
+
+export type ProjectCheckRequest = { directory: string };
+export type ProjectCheckResult = { directory: string };
+
+// `previous`: the session and user message of the previous answered turn on the path, or null.
+// `context`: the goal, a summary start and pins of the card, sent with this message, clearly marked.
+// `transcript`: the path as messages, used only when a new session has to start from text.
+export type AgentAnswerRequest = {
+  directory: string;
+  model: string;
+  title: string;
+  prompt: string;
+  context?: string;
+  previous: { sessionId: string; userMessageId: string } | null;
+  transcript: ChatMessage[];
+};
+
+// The stream is StreamEvent plus these, in any order before the final "done" or "error".
+export type AgentStreamEvent =
+  | StreamEvent
+  | { type: "session"; sessionId: string; userMessageId: string; origin: AgentSessionOrigin }
+  | { type: "tool"; line: AgentToolLine }
+  | { type: "usage"; usage: AgentUsage };
+
+// Start working session: fork the session of the given turn, lift the read-only rules on the fork
+// only, and send it `text` (the hand-off document). The planning sessions keep their rules.
+export type WorkSessionRequest = { directory: string; sessionId: string; userMessageId: string; title: string; text: string };
+export type WorkSessionResult = { sessionId: string; title: string; directory: string; command: string };

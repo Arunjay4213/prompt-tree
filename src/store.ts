@@ -4,7 +4,7 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, DecisionRecordUse, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, SourceRef, StreamEvent, Thread, TreeEvent } from "../shared/api";
+import type { AgentStreamEvent, ChatMessage, Conversation, ConversationSummary, DecisionRecordUse, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, SourceRef, StreamEvent, Thread, TreeEvent, WorkSessionResult } from "../shared/api";
 import * as api from "./api";
 import { CHECKLIST_SYSTEM, checklistMessage, parseChecklist } from "./deliver";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
@@ -52,8 +52,13 @@ export type ViewRequest =
 // opencode-context: a new opencode session that holds the document without starting the agent.
 // opencode-start:   a new opencode session whose agent starts working on the document at once.
 // claude-file:      a file in the project folder, with the command that starts Claude Code on it.
-export type HandoffTarget = "opencode-context" | "opencode-start" | "claude-file";
-export type HandoffResult = { kind: "opencode"; result: OpencodeHandoffResult } | { kind: "file"; result: FileHandoffResult };
+// opencode-work: "Start working session" in a project conversation (forks a planning session, lifts its
+// read-only rules, and sends it the document).
+export type HandoffTarget = "opencode-context" | "opencode-start" | "claude-file" | "opencode-work";
+export type HandoffResult =
+  | { kind: "opencode"; result: OpencodeHandoffResult }
+  | { kind: "file"; result: FileHandoffResult }
+  | { kind: "work"; result: WorkSessionResult };
 // The send flow, one conversation at a time. Each step is a named function below.
 // idle:      no select mode.
 // selecting: the canvas shows a checkbox on every card and the bar with the count.
@@ -95,6 +100,17 @@ export type ContextPanel =
 const CONTEXT_CLOSED: ContextPanel = { kind: "closed" };
 // "Use in branch": closed, or choosing the card that the answer or excerpt is pinned to.
 export type PinPicker = { kind: "closed" } | { kind: "choosing"; conversationId: string; source: tree.PinSource };
+// Tying a conversation to a project folder. Each step is a named function in "project conversations".
+// closed:   no dialog.
+// editing:  the dialog is open with the typed folder.
+// checking: the server checks the folder.
+// failed:   the server refused it; `reason` says why.
+export type ProjectDialog =
+  | { kind: "closed" }
+  | { kind: "editing"; conversationId: string; directory: string }
+  | { kind: "checking"; conversationId: string; directory: string }
+  | { kind: "failed"; conversationId: string; directory: string; reason: string };
+const PROJECT_CLOSED: ProjectDialog = { kind: "closed" };
 const PIN_CLOSED: PinPicker = { kind: "closed" };
 
 export const PANEL_MIN_WIDTH = 380;
@@ -117,7 +133,7 @@ export function layoutFor(windowWidth: number): Layout {
 }
 const TOAST_MS = 1800;
 
-type State = {
+export type State = {
   health: HealthState;
   listState: ListState;
   list: ConversationSummary[]; // newest first, as the server returns it
@@ -144,6 +160,7 @@ type State = {
   checklistRun: ChecklistRun;
   contextPanel: ContextPanel;
   pinPicker: PinPicker;
+  projectDialog: ProjectDialog;
 };
 
 // ---------- preferences in localStorage ----------
@@ -235,6 +252,7 @@ export const useStore = create<State>(() => ({
   checklistRun: CHECKLIST_IDLE,
   contextPanel: CONTEXT_CLOSED,
   pinPicker: PIN_CLOSED,
+  projectDialog: PROJECT_CLOSED,
 }));
 
 const get = useStore.getState;
@@ -537,30 +555,32 @@ async function startTurnStream(conversationId: string, turnId: string) {
   const turn = conv ? tree.findTurn(conv, turnId)?.turn : undefined;
   // The turn can be gone (deleted) or no longer waiting while health was loading.
   if (!conv || turn?.status !== "waiting") return;
+  if (conv.project) {
+    void startAgentTurnStream(conversationId, turnId);
+    return;
+  }
   const request = tree.buildRequest(conv, turnId);
   const model = turn.model;
   const target: ShownTarget = { kind: "turn", conversationId, turnId };
   void runStream(target, { ...request, model }, (text) => queueText(target, text), (end) => {
-    writeConversation(
-      conversationId,
-      (c) => {
-        switch (end.kind) {
-          case "complete":
-            return tree.completeTurn(c, turnId);
-          case "truncated":
-            return tree.truncateTurn(c, turnId);
-          case "failed":
-            return tree.failTurn(c, turnId, end.reason);
-          case "stopped":
-            return tree.stopTurn(c, turnId);
-          case "interrupted":
-            return tree.interruptTurn(c, turnId);
-        }
-      },
-      "now",
-    );
+    writeConversation(conversationId, (c) => endTurn(c, turnId, end), "now");
     requestTitle(conversationId, turnId);
   });
+}
+
+function endTurn(c: Conversation, turnId: string, end: StreamEnd): Conversation {
+  switch (end.kind) {
+    case "complete":
+      return tree.completeTurn(c, turnId);
+    case "truncated":
+      return tree.truncateTurn(c, turnId);
+    case "failed":
+      return tree.failTurn(c, turnId, end.reason);
+    case "stopped":
+      return tree.stopTurn(c, turnId);
+    case "interrupted":
+      return tree.interruptTurn(c, turnId);
+  }
 }
 
 const TITLE_SYSTEM =
@@ -1585,7 +1605,7 @@ export function retryHandoff() {
 }
 
 // composing -> sending -> sent | failed.
-export async function sendHandoff(target: HandoffTarget, options: { addToGitignore: boolean }) {
+export async function sendHandoff(target: HandoffTarget, options: { addToGitignore: boolean; workThreadId?: string }) {
   const h = selectHandoff(get());
   const conv = openConversationNow();
   if (h.kind !== "composing" || !conv) return;
@@ -1596,8 +1616,21 @@ export async function sendHandoff(target: HandoffTarget, options: { addToGitigno
   set({ handoff: { kind: "sending", conversationId, pick, target } });
   let next: HandoffState;
   try {
+    const work = target === "opencode-work" && options.workThreadId ? tree.workSessionSource(conv, options.workThreadId) : null;
+    if (target === "opencode-work" && (!conv.project || work === null)) throw new Error("Pick a card the agent answered in this project conversation.");
     const sent: HandoffResult =
-      target === "claude-file"
+      target === "opencode-work" && conv.project && work !== null
+        ? {
+            kind: "work",
+            result: await api.startWorkSession({
+              directory: conv.project.directory,
+              sessionId: work.sessionId,
+              userMessageId: work.userMessageId,
+              title: `${tree.conversationTitle(conv)} - working session`,
+              text: doc.text,
+            }),
+          }
+        : target === "claude-file"
         ? { kind: "file", result: await api.handoffToFile({ directory, text: doc.text, addToGitignore: options.addToGitignore }) }
         : {
             kind: "opencode",
@@ -1935,4 +1968,143 @@ export function pinTo(targetId: string) {
   writeConversation(conv.id, () => next);
   const number = tree.pathNumbers(next)[targetId] ?? "";
   showToast(number === "ROOT" ? "Pinned to ROOT" : `Pinned to branch ${number}`);
+}
+
+// ---------- project conversations ----------
+
+export function selectProjectDialog(s: State): ProjectDialog {
+  const d = s.projectDialog;
+  return d.kind !== "closed" && d.conversationId === s.openId ? d : PROJECT_CLOSED;
+}
+
+// The models that answer project conversations: opencode's when it is set up, the demo models in
+// demo mode (recorded agent answers), none otherwise.
+export function selectAgentModels(s: State): ModelInfo[] {
+  if (s.health.kind !== "ready") return [];
+  const target = s.health.health.agents?.opencode;
+  if (target?.kind === "ready") return s.health.health.models.filter((m) => target.models.includes(m.id));
+  return target?.kind === "demo" ? s.health.health.models : [];
+}
+
+// The model a project conversation's turn uses: its own when the agent offers it, then the current
+// choice when the agent offers that, then the agent's first model; null when there is no agent.
+function agentModel(preferred: string | null): string | null {
+  const ids = selectAgentModels(get()).map((m) => m.id);
+  const choice = chosenModel();
+  return preferred !== null && ids.includes(preferred) ? preferred : choice !== null && ids.includes(choice) ? choice : (ids[0] ?? null);
+}
+
+function noAgentReason(): string {
+  const health = get().health;
+  const target = health.kind === "ready" ? health.health.agents?.opencode : undefined;
+  return target?.kind === "not_configured" ? `No coding agent is set up for project conversations. ${target.reason}` : "No coding agent is available for project conversations.";
+}
+
+// A turn of a project conversation: the agent answers in the project folder, in the session of the
+// previous answered turn on the path (continued or forked on the server, see server/agent.ts). Tool
+// lines, the session and the usage are written into the turn as they arrive.
+async function startAgentTurnStream(conversationId: string, turnId: string) {
+  const model = agentModel(tree.findTurn(get().conversations[conversationId]!, turnId)?.turn.model ?? null);
+  writeConversation(conversationId, (c) => tree.startAgentTurn(tree.setWaitingTurnModel(c, turnId, model), turnId));
+  const conv = get().conversations[conversationId];
+  const found = conv ? tree.findTurn(conv, turnId) : undefined;
+  if (!conv?.project || !found) return;
+  if (model === null) {
+    writeConversation(conversationId, (c) => tree.failTurn(c, turnId, noAgentReason()), "now");
+    return;
+  }
+  const target: ShownTarget = { kind: "turn", conversationId, turnId };
+  const controller = new AbortController();
+  streams.set(turnId, { target, controller });
+  const request = { directory: conv.project.directory, model, title: tree.agentSessionTitle(conv, found.thread.id), ...tree.agentRequestParts(conv, turnId) };
+  let end: StreamEnd = { kind: "interrupted" };
+  const onEvent = (event: AgentStreamEvent) => {
+    switch (event.type) {
+      case "text":
+        queueText(target, event.text);
+        break;
+      case "session":
+        writeConversation(conversationId, (c) => tree.setAgentSession(c, turnId, event.sessionId, event.userMessageId, event.origin), "now");
+        break;
+      case "tool":
+        flushText();
+        writeConversation(conversationId, (c) => tree.setAgentTool(c, turnId, event.line), "stream");
+        break;
+      case "usage":
+        writeConversation(conversationId, (c) => tree.setAgentUsage(c, turnId, event.usage), "stream");
+        break;
+      case "done":
+        end = event.outcome === "cut_off" ? { kind: "truncated" } : { kind: "complete" };
+        break;
+      case "error":
+        end = { kind: "failed", reason: event.message };
+        break;
+    }
+  };
+  try {
+    await api.streamAgentAnswer(request, controller.signal, onEvent);
+  } catch (err) {
+    end = controller.signal.aborted ? { kind: "stopped" } : { kind: "failed", reason: err instanceof Error ? `Could not get an answer: ${err.message}` : "Could not get an answer" };
+  }
+  streams.delete(turnId);
+  flushText();
+  writeConversation(conversationId, (c) => endTurn(c, turnId, end), "now");
+  requestTitle(conversationId, turnId);
+}
+
+// closed -> editing, for the open conversation, with its folder or the last typed one.
+export function openProjectDialog() {
+  const conv = openConversationNow();
+  if (!conv) return;
+  set({ projectDialog: { kind: "editing", conversationId: conv.id, directory: conv.project?.directory ?? get().handoffDirectory } });
+}
+
+export function closeProjectDialog() {
+  if (get().projectDialog.kind !== "checking") set({ projectDialog: PROJECT_CLOSED });
+}
+
+// editing | failed -> editing with the new text.
+export function setProjectDirectory(directory: string) {
+  const d = get().projectDialog;
+  if (d.kind === "editing" || d.kind === "failed") set({ projectDialog: { kind: "editing", conversationId: d.conversationId, directory } });
+}
+
+// editing | failed -> checking -> closed (tied) | failed.
+export async function tieProject() {
+  const d = get().projectDialog;
+  if (d.kind !== "editing" && d.kind !== "failed") return;
+  const { conversationId, directory } = d;
+  set({ projectDialog: { kind: "checking", conversationId, directory } });
+  let next: ProjectDialog = PROJECT_CLOSED;
+  try {
+    const checked = await api.checkProject(directory);
+    const conv = get().conversations[conversationId];
+    const allowed = conv ? tree.projectChangeAllowed(conv) : { ok: false as const, reason: "The conversation is gone." };
+    if (conv && (allowed.ok || conv.project?.directory === checked.directory)) {
+      writeConversation(conversationId, (c) => tree.setProject(c, { directory: checked.directory, agent: "opencode" }), "now");
+      setHandoffDirectory(checked.directory);
+    } else {
+      next = { kind: "failed", conversationId, directory, reason: allowed.ok ? "The conversation is gone." : allowed.reason };
+    }
+  } catch (err) {
+    next = { kind: "failed", conversationId, directory, reason: err instanceof Error ? err.message : "The folder could not be checked." };
+  }
+  if (get().projectDialog.kind === "checking") set({ projectDialog: next });
+}
+
+// tied -> none: new messages go to the chosen model again. Answered turns keep their agent record.
+export function untieProject() {
+  const d = get().projectDialog;
+  if (d.kind === "closed" || d.kind === "checking") return;
+  writeConversation(d.conversationId, (c) => tree.setProject(c, null), "now");
+  set({ projectDialog: PROJECT_CLOSED });
+}
+
+// From the Output tab: the hand-off dialog opens at once with the output included, so the plan can
+// go to a working session without picking cards first.
+export function startWorkFromOutput() {
+  const conv = openConversationNow();
+  if (!conv) return;
+  const pick: tree.HandoffPick = { threadIds: [], includeOutput: true, instruction: "", constraints: "", cardTurns: "path" };
+  set({ handoff: { kind: tree.handoffDocument(conv, pick).kind === "ready" ? "composing" : "selecting", conversationId: conv.id, pick } });
 }

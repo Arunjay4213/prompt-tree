@@ -2,7 +2,7 @@ import { CornerDownRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { selectOpenConversation, sendFirstPrompt, setDraft, useStore } from "../store";
 import { useLayout } from "./layout";
-import { ModelPicker } from "./ModelPicker";
+import { Answerer } from "./ProjectPicker";
 import { Button, ICON, Label, LabelSm } from "./ui";
 
 const STEPS = [
@@ -76,7 +76,7 @@ export function StartBox() {
           </div>
           <div className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
             <div className="flex min-w-0 items-center gap-3">
-              <ModelPicker className="-ml-2 max-w-[260px]" />
+              <Answerer labelled className="-ml-2 max-w-[260px]" />
               {!compact && <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>}
             </div>
             <Button variant="primary" disabledReason={empty ? "Write a question first" : null} onClick={send}>

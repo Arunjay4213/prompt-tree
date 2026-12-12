@@ -1,7 +1,8 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import type { ModelInfo } from "../../shared/api";
-import { chooseModel, selectModels, useStore } from "../store";
+import { chooseModel, selectAgentModels, selectModels, useStore } from "../store";
 import { modelName } from "../text";
 import { MENU_CONTENT } from "./Menu";
 import { ICON, Tip } from "./ui";
@@ -16,8 +17,9 @@ function byProvider(models: ModelInfo[]): [string, ModelInfo[]][] {
 // The model the next message uses: a ghost button with the model name that opens a menu of the
 // available models, grouped by provider, the current one checked. Hidden when the server offers
 // one model or none. `className` sets the button's room in its row (it truncates the name).
-export function ModelPicker({ className = "" }: { className?: string }) {
-  const models = useStore(selectModels);
+// scope "agent": only the models that answer project conversations (the coding agent's).
+export function ModelPicker({ className = "", scope = "all" }: { className?: string; scope?: "all" | "agent" }) {
+  const models = useStore(useShallow(scope === "agent" ? selectAgentModels : selectModels));
   const choice = useStore((s) => s.modelChoice);
   if (models.length < 2 || choice.kind !== "chosen") return null;
   const current = models.find((m) => m.id === choice.id);
