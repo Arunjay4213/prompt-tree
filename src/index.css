@@ -393,3 +393,51 @@ h3 {
     transition-duration: 0s !important;
   }
 }
+
+/* ---------- check boxes (send to a coding agent) ---------- */
+
+.check-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-bg);
+  color: var(--color-bg);
+  transition:
+    background-color 150ms,
+    border-color 150ms;
+}
+.check-mark-on {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-fg);
+}
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px 0 6px;
+  margin-left: -6px;
+  border-radius: var(--radius-cell);
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--color-fg);
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+.check-row:not([aria-disabled="true"]):hover {
+  background: var(--color-surface);
+}
+.check-row:not([aria-disabled="true"]):hover .check-mark:not(.check-mark-on) {
+  border-color: var(--color-fg);
+}
+.check-row[aria-disabled="true"] {
+  color: var(--color-muted);
+  cursor: not-allowed;
+}

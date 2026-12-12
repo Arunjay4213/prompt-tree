@@ -158,6 +158,16 @@ The numbers are computed from the tree, never stored.
 - Each thread has its own unsent draft. Text typed for one card never moves to another card. A discarded branch takes its draft with it. Drafts are kept in the browser's local storage, so they survive a reload.
 - Clearing a title and confirming cancels the rename.
 
+### Send to a coding agent
+
+- The top bar's terminal button (wide layout) and Send to coding agent in the Output tab start select mode; from the Output tab the output is included from the start.
+- The flow is the named state `HandoffState` in `src/store.ts`: `idle`, `selecting`, `composing` (dialog open), `sending`, `sent`, `failed`, and every step is a named function (`startSelecting`, `togglePickedCard`, `togglePickedBranch`, `openComposer`, `closeComposer`, `sendHandoff`, `retryHandoff`, `cancelHandoff`). A flow belongs to one conversation; another open conversation sees `idle`.
+- In select mode a click on a card picks or unpicks it instead of opening it, and the card's row buttons are hidden. Select branch picks the card and every card below it, or unpicks them when all are picked.
+- The document is built in the browser by `handoffDocument` in `src/tree.ts`, so the preview is exactly what is sent: the optional instruction, a short header, the output when included (the combined document when it has text, else the clips), then for every picked card the turns on its path from the root and its own turns. Each turn is written once, cards in tree order, each under a heading with its path number and where it branches from. Only turns with an answer are written. Nothing picked and no output is refused.
+- opencode (`POST /api/handoff/opencode`): a new normal session (opencode's default agent, no permission overrides) with `location.directory` set to the project folder, never deleted. Context only posts the document with `resume: false` (it waits in the session inbox, no model call); Send and start posts it as a normal prompt. Demo mode and a missing `OPENCODE_URL` report the target as not configured in `GET /api/health`.
+- Claude Code (`POST /api/handoff/file`): the server writes `.prompt-tree/context-<date-time>.md` inside the typed folder (absolute or `~/`, must exist, never created), creates only that folder and file, never overwrites (a taken name gets a number), and appends `.prompt-tree/` to the project's `.gitignore` only when the person ticks the box. The command is `cd <folder> && claude "$(cat <file>)"`, or, above 100,000 bytes (one shell argument is limited to 128 KiB on Linux), a prompt that asks Claude Code to read the file.
+- The project folder is remembered in the browser. Failures show the server's reason (not configured, not reachable, wrong password, folder missing).
+
 ### Rules that keep the tree valid
 
 - Several threads may have a turn in flight at once. One thread has at most one.

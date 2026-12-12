@@ -4,7 +4,7 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, Health, ModelInfo, StreamEvent, Thread } from "../shared/api";
+import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread } from "../shared/api";
 import * as api from "./api";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
 import * as tree from "./tree";
@@ -47,6 +47,27 @@ export type ViewRequest =
   | { kind: "reveal"; threadId: string; tick: number }
   | { kind: "center"; threadId: string; tick: number }
   | { kind: "fit"; tick: number };
+// Send to a coding agent. Where the picked cards go:
+// opencode-context: a new opencode session that holds the document without starting the agent.
+// opencode-start:   a new opencode session whose agent starts working on the document at once.
+// claude-file:      a file in the project folder, with the command that starts Claude Code on it.
+export type HandoffTarget = "opencode-context" | "opencode-start" | "claude-file";
+export type HandoffResult = { kind: "opencode"; result: OpencodeHandoffResult } | { kind: "file"; result: FileHandoffResult };
+// The send flow, one conversation at a time. Each step is a named function below.
+// idle:      no select mode.
+// selecting: the canvas shows a checkbox on every card and the bar with the count.
+// composing: the dialog is open: instruction, preview and the targets.
+// sending:   a request to the server runs for `target`.
+// sent:      it worked; the dialog shows where the document went and how to open it.
+// failed:    it did not; the dialog shows the reason and the person can go back and try again.
+export type HandoffState =
+  | { kind: "idle" }
+  | { kind: "selecting"; conversationId: string; pick: tree.HandoffPick }
+  | { kind: "composing"; conversationId: string; pick: tree.HandoffPick }
+  | { kind: "sending"; conversationId: string; pick: tree.HandoffPick; target: HandoffTarget }
+  | { kind: "sent"; conversationId: string; pick: tree.HandoffPick; sent: HandoffResult }
+  | { kind: "failed"; conversationId: string; pick: tree.HandoffPick; target: HandoffTarget; reason: string };
+const HANDOFF_IDLE: HandoffState = { kind: "idle" };
 // "hidden" keeps the last text so the toast can fade out with it.
 export type ToastState = { kind: "hidden"; text: string } | { kind: "shown"; text: string };
 
@@ -92,6 +113,8 @@ type State = {
   panelMode: PanelMode;
   panelWidth: number; // the width the panel has now, from panelSize, panelMode and the window (panelWidthFor)
   toast: ToastState;
+  handoff: HandoffState;
+  handoffDirectory: string; // the project folder last typed in the send dialog (also kept in localStorage)
 };
 
 // ---------- preferences in localStorage ----------
@@ -103,6 +126,7 @@ const PREF_TIP = "prompt-tree:tip";
 const PREF_FIRST_CONVERSATION = "prompt-tree:first-conversation";
 const PREF_LAST_CONVERSATION = "prompt-tree:last-conversation";
 const PREF_MODEL = "prompt-tree:model";
+const PREF_HANDOFF_DIRECTORY = "prompt-tree:handoff-directory";
 
 function readPref(key: string): string | null {
   try {
@@ -177,6 +201,8 @@ export const useStore = create<State>(() => ({
   panelMode: initialPanelMode(),
   panelWidth: panelWidthFor(initialPanelSize(), initialPanelMode(), initialSidebar(), window.innerWidth),
   toast: { kind: "hidden", text: "" },
+  handoff: HANDOFF_IDLE,
+  handoffDirectory: readPref(PREF_HANDOFF_DIRECTORY) ?? "",
 }));
 
 const get = useStore.getState;
@@ -186,6 +212,11 @@ const set = useStore.setState;
 
 export function selectOpenConversation(s: State): Conversation | undefined {
   return s.openId === null ? undefined : s.conversations[s.openId];
+}
+
+// The send flow of the open conversation: a flow started in another conversation counts as idle here.
+export function selectHandoff(s: State): HandoffState {
+  return s.handoff.kind !== "idle" && s.handoff.conversationId === s.openId ? s.handoff : HANDOFF_IDLE;
 }
 
 const NO_MODELS: ModelInfo[] = [];
@@ -1412,4 +1443,118 @@ export function flushSavesOnHide() {
 // not on the server. The page then asks the browser to confirm leaving.
 export function leavingLosesWork(): boolean {
   return Object.entries(get().saveStates).some(([id, state]) => state.kind === "conflict" || (state.kind === "failed" && unsaved.has(id)));
+}
+
+// ---------- send to a coding agent ----------
+
+// idle -> selecting. From the Output tab the output is included from the start.
+export function startSelecting(includeOutput: boolean) {
+  const openId = get().openId;
+  if (openId === null) return;
+  set({ handoff: { kind: "selecting", conversationId: openId, pick: { threadIds: [], includeOutput, instruction: "" } } });
+}
+
+// Any state -> idle: leaves select mode and closes the dialog.
+export function cancelHandoff() {
+  set({ handoff: HANDOFF_IDLE });
+}
+
+// Changes the pick while selecting or composing; other states ignore it.
+function changePick(change: (pick: tree.HandoffPick, conv: Conversation) => tree.HandoffPick) {
+  const h = selectHandoff(get());
+  const conv = openConversationNow();
+  if ((h.kind !== "selecting" && h.kind !== "composing") || !conv) return;
+  set({ handoff: { ...h, pick: change(h.pick, conv) } });
+}
+
+// Selecting: a card's checkbox.
+export function togglePickedCard(threadId: string) {
+  changePick((pick) => ({
+    ...pick,
+    threadIds: pick.threadIds.includes(threadId) ? pick.threadIds.filter((id) => id !== threadId) : [...pick.threadIds, threadId],
+  }));
+}
+
+// Selecting: a card and every card below it. When all of them are picked already, they are all unpicked.
+export function togglePickedBranch(threadId: string) {
+  changePick((pick, conv) => {
+    const ids = tree.branchCards(conv, threadId);
+    const all = ids.every((id) => pick.threadIds.includes(id));
+    return {
+      ...pick,
+      threadIds: all ? pick.threadIds.filter((id) => !ids.includes(id)) : [...pick.threadIds, ...ids.filter((id) => !pick.threadIds.includes(id))],
+    };
+  });
+}
+
+export function clearPickedCards() {
+  changePick((pick) => ({ ...pick, threadIds: [] }));
+}
+
+export function setIncludeOutput(includeOutput: boolean) {
+  changePick((pick) => ({ ...pick, includeOutput }));
+}
+
+export function setHandoffInstruction(instruction: string) {
+  changePick((pick) => ({ ...pick, instruction }));
+}
+
+export function setHandoffDirectory(directory: string) {
+  set({ handoffDirectory: directory });
+  writePref(PREF_HANDOFF_DIRECTORY, directory);
+}
+
+// selecting -> composing (the dialog opens), when there is something to send.
+export function openComposer() {
+  const h = selectHandoff(get());
+  const conv = openConversationNow();
+  if (h.kind !== "selecting" || !conv || tree.handoffDocument(conv, h.pick).kind !== "ready") return;
+  set({ handoff: { kind: "composing", conversationId: h.conversationId, pick: h.pick } });
+}
+
+// composing | sent | failed -> selecting: the dialog closes and the picked cards stay picked.
+export function closeComposer() {
+  const h = selectHandoff(get());
+  if (h.kind !== "composing" && h.kind !== "sent" && h.kind !== "failed") return;
+  set({ handoff: { kind: "selecting", conversationId: h.conversationId, pick: h.pick } });
+}
+
+// failed -> composing: back to the dialog to change something and try again.
+export function retryHandoff() {
+  const h = selectHandoff(get());
+  if (h.kind !== "failed") return;
+  set({ handoff: { kind: "composing", conversationId: h.conversationId, pick: h.pick } });
+}
+
+// composing -> sending -> sent | failed.
+export async function sendHandoff(target: HandoffTarget, options: { addToGitignore: boolean }) {
+  const h = selectHandoff(get());
+  const conv = openConversationNow();
+  if (h.kind !== "composing" || !conv) return;
+  const doc = tree.handoffDocument(conv, h.pick);
+  if (doc.kind !== "ready") return;
+  const { conversationId, pick } = h;
+  const directory = get().handoffDirectory;
+  set({ handoff: { kind: "sending", conversationId, pick, target } });
+  let next: HandoffState;
+  try {
+    const sent: HandoffResult =
+      target === "claude-file"
+        ? { kind: "file", result: await api.handoffToFile({ directory, text: doc.text, addToGitignore: options.addToGitignore }) }
+        : {
+            kind: "opencode",
+            result: await api.handoffToOpencode({
+              directory,
+              text: doc.text,
+              mode: target === "opencode-start" ? "start" : "context",
+              title: `prompt-tree: ${tree.conversationTitle(conv)}`,
+            }),
+          };
+    next = { kind: "sent", conversationId, pick, sent };
+  } catch (err) {
+    next = { kind: "failed", conversationId, pick, target, reason: err instanceof Error ? err.message : "The request failed." };
+  }
+  // The person may have closed the dialog or left the conversation meanwhile.
+  const now = get().handoff;
+  if (now.kind === "sending" && now.conversationId === conversationId) set({ handoff: next });
 }

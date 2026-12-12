@@ -1,6 +1,17 @@
 // Fetch helpers for the JSON routes and a streaming reader for POST /api/complete.
 
-import type { CompleteRequest, Conversation, ConversationSummary, Health, SaveConflict, StreamEvent } from "../shared/api";
+import type {
+  CompleteRequest,
+  Conversation,
+  ConversationSummary,
+  FileHandoffRequest,
+  FileHandoffResult,
+  Health,
+  OpencodeHandoffRequest,
+  OpencodeHandoffResult,
+  SaveConflict,
+  StreamEvent,
+} from "../shared/api";
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -103,4 +114,23 @@ export async function streamComplete(
   }
   buffer += decoder.decode();
   if (buffer) handleLine(buffer);
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("Could not reach the prompt-tree server. Check that it is still running.");
+  }
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as T;
+}
+
+export function handoffToOpencode(request: OpencodeHandoffRequest): Promise<OpencodeHandoffResult> {
+  return postJson<OpencodeHandoffResult>("/api/handoff/opencode", request);
+}
+
+export function handoffToFile(request: FileHandoffRequest): Promise<FileHandoffResult> {
+  return postJson<FileHandoffResult>("/api/handoff/file", request);
 }

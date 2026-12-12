@@ -1,7 +1,10 @@
-import { ChevronsDownUp, ChevronsUpDown, Maximize, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Maximize, PanelLeftClose, PanelLeftOpen, Plus, SquareTerminal } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  cancelHandoff,
   newConversation,
+  selectHandoff,
+  startSelecting,
   renameConversation,
   requestFit,
   setCompactView,
@@ -30,7 +33,7 @@ import { IconButton, Label, LabelSm, Tag, Tip } from "./ui";
 //            cut, down to 120px, so the title stays whole as long as the counts and the tag can give way
 // no-tag:    the mode tag is dropped (only when the title would get narrower than 120px)
 // bare:      the save dot is dropped too
-// The sidebar toggle and the three view buttons are always shown.
+// The sidebar toggle and the view buttons are always shown.
 type BarFit = "full" | "no-counts" | "short-tag" | "save-dot" | "no-tag" | "bare";
 const FITS: BarFit[] = ["full", "no-counts", "short-tag", "save-dot", "no-tag", "bare"];
 
@@ -67,6 +70,17 @@ export function TopBar() {
   const save = useStore(selectOpenSaveState);
   const noTree = !hasConv ? "No conversation is open" : blank ? "Ask a first question to start the tree" : null;
   const showTree = hasConv && !blank;
+  const selecting = useStore((s) => selectHandoff(s).kind !== "idle");
+  const handoffButton = (
+    <IconButton
+      icon={SquareTerminal}
+      label={selecting ? "Leave select mode" : "Select cards to send to a coding agent"}
+      active={selecting}
+      data-testid="topbar-handoff"
+      disabledReason={noTree}
+      onClick={() => (selecting ? cancelHandoff() : startSelecting(false))}
+    />
+  );
 
   const barRef = useRef<HTMLElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
@@ -139,6 +153,7 @@ export function TopBar() {
         ) : (
           <>
             <span className="mx-1 h-4 w-px shrink-0 bg-line-soft" aria-hidden />
+            {handoffButton}
             <IconButton icon={ChevronsDownUp} label="Fold all cards" disabledReason={noTree} onClick={() => setAllCardViews("folded")} />
             <IconButton icon={ChevronsUpDown} label="Open all cards" disabledReason={noTree} onClick={() => setAllCardViews("open")} />
             <IconButton icon={Maximize} label="Fit view" disabledReason={noTree} onClick={requestFit} />

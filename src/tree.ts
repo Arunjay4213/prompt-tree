@@ -757,3 +757,113 @@ export function layoutTree(
   place(rootThread(conv), 0, 0);
   return positions;
 }
+
+// ---------- send to a coding agent ----------
+
+// What the person picked to send: cards (thread ids), whether the output goes along, and an
+// optional instruction for the agent.
+export type HandoffPick = { threadIds: string[]; includeOutput: boolean; instruction: string };
+
+// ready:   the markdown document, and how many cards and turns it holds.
+// refused: nothing to send, with the reason.
+export type HandoffDocument = { kind: "ready"; text: string; cards: number; turns: number } | { kind: "refused"; reason: string };
+
+// The output that "include the output" adds: the combined document when it has text, otherwise
+// the collected clips, otherwise nothing.
+export type HandoffOutput = { kind: "combined"; text: string } | { kind: "clips"; count: number; text: string } | { kind: "none" };
+
+export function handoffOutput(conv: Conversation): HandoffOutput {
+  const output = conv.output;
+  if (!outputInFlight(output) && output.status !== "failed" && output.text.trim() !== "") return { kind: "combined", text: output.text.trim() };
+  if (conv.clips.length > 0) {
+    // One heading level lower, so the clips sit under the output's own heading.
+    const text = conv.clips
+      .map((clip) => {
+        const thread = findThread(conv, clip.threadId);
+        return `### ${thread ? threadTitle(thread) : "Clip"}\n\n${clipText(conv, clip).trim()}`;
+      })
+      .join("\n\n");
+    return { kind: "clips", count: conv.clips.length, text };
+  }
+  return { kind: "none" };
+}
+
+// Threads in tree order: a thread, then each of its branches (in drawn order) with everything below it.
+function treeOrder(conv: Conversation): Thread[] {
+  const order: Thread[] = [];
+  const visit = (thread: Thread) => {
+    order.push(thread);
+    for (const child of childThreads(conv, thread.id)) visit(child);
+  };
+  visit(rootThread(conv));
+  return order;
+}
+
+// Where a card sits, for its heading: "ROOT", or "Branch 1.2" with the message it leaves from.
+function placeLine(conv: Conversation, thread: Thread, numbers: Record<string, string>): { heading: string; from: string | null } {
+  const number = numbers[thread.id] ?? "?";
+  if (thread.parent === null) return { heading: `ROOT: ${threadTitle(thread)}`, from: null };
+  const parent = findThread(conv, thread.parent.threadId);
+  const at = parent ? parent.turns.findIndex((t) => t.id === thread.parent!.turnId) + 1 : 0;
+  const parentName = parent ? (parent.parent === null ? "ROOT" : `branch ${numbers[parent.id] ?? "?"}`) : "an earlier card";
+  return { heading: `Branch ${number}: ${threadTitle(thread)}`, from: `Branches from ${parentName}, after message ${at}.` };
+}
+
+// The document handed to a coding agent. For every picked card: the questions and answers on its
+// path from the first question down, then its own. A turn shared by several picked cards is written
+// once. Cards come in tree order (the order of the path numbers), each under a heading that says
+// where it sits in the tree, so the order does not depend on the order of picking. Only turns with
+// an answer are written (the same rule as the model context). The output, when included, comes first.
+export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffDocument {
+  const picked = pick.threadIds.map((id) => findThread(conv, id)).filter((t): t is Thread => t !== undefined);
+  const output = pick.includeOutput ? handoffOutput(conv) : ({ kind: "none" } as const);
+  if (picked.length === 0 && output.kind === "none") return { kind: "refused", reason: "Select at least one card." };
+
+  const included = new Set<string>();
+  for (const thread of picked) {
+    for (const { turn } of inheritedTurns(conv, thread.id)) included.add(turn.id);
+    for (const turn of thread.turns) included.add(turn.id);
+  }
+  const numbers = pathNumbers(conv);
+  const sections: string[] = [];
+  let turns = 0;
+  for (const thread of treeOrder(conv)) {
+    const written = thread.turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => included.has(turn.id) && canBranchFrom(turn));
+    if (written.length === 0) continue;
+    turns += written.length;
+    const place = placeLine(conv, thread, numbers);
+    const number = numbers[thread.id] ?? "?";
+    const parts = [`## ${place.heading}`];
+    if (place.from) parts.push(place.from);
+    for (const { turn, index } of written) {
+      parts.push(`### ${number} message ${index + 1}\n\n**Question**\n\n${turn.prompt.trim()}\n\n**Answer**\n\n${turn.answer.trim()}`);
+    }
+    sections.push(parts.join("\n\n"));
+  }
+  if (sections.length === 0 && output.kind === "none") return { kind: "refused", reason: "The selected cards have no answers yet." };
+
+  const blocks: string[] = [];
+  const instruction = pick.instruction.trim();
+  if (instruction !== "") blocks.push(instruction);
+  blocks.push(
+    `# Context from prompt-tree: ${conversationTitle(conv)}\n\n` +
+      "This was worked out in prompt-tree, a chat where a conversation grows as a tree of branches. " +
+      "Each section below is one card of that tree, with its questions and answers in order. " +
+      "A branch only saw the messages on its own path back to ROOT.",
+  );
+  if (output.kind === "combined") blocks.push(`## Final output\n\nThe combined document written from the parts collected in the tree.\n\n${output.text}`);
+  if (output.kind === "clips") blocks.push(`## Collected output\n\nThe parts collected from the tree, in order.\n\n${output.text}`);
+  blocks.push(...sections);
+  return { kind: "ready", text: `${blocks.join("\n\n")}\n`, cards: picked.length, turns };
+}
+
+// A rough token count for a text: about four characters per token for English prose and code.
+export function roughTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+// The card and every card below it, in tree order.
+export function branchCards(conv: Conversation, threadId: string): string[] {
+  const ids = subtreeIds(conv, threadId);
+  return treeOrder(conv).filter((t) => ids.has(t.id)).map((t) => t.id);
+}

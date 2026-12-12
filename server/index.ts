@@ -12,6 +12,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
+import { OPENCODE_TARGET, sendToOpencode, writeHandoffFile } from "./handoff";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
 import { SAMPLE } from "./demo/sample";
 import { deleteConversation, listConversations, PROJECT_ROOT, readConversation, saveConversation, seedDemoSample } from "./store";
@@ -25,7 +26,7 @@ function badRequest(c: Context, error: string) {
   return c.json({ error }, 400);
 }
 
-const health: Health = { mode: MODE, models: MODELS, defaultModel: DEFAULT_MODEL };
+const health: Health = { mode: MODE, models: MODELS, defaultModel: DEFAULT_MODEL, handoff: { opencode: OPENCODE_TARGET } };
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
 
 app.get("/api/health", (c) => c.json<Health>(health));
@@ -111,6 +112,39 @@ app.post("/api/complete", async (c) => {
     const end = await completeAnswer(route, { system: request.system, messages: request.messages }, (text) => send({ type: "text", text }), signal);
     if (end.type !== "disconnected") await send(end);
   });
+});
+
+// ---------- Send to a coding agent ----------
+
+const handoffLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: (c) => c.json({ error: "The document is larger than 10 MB." }, 413) });
+
+// The fields both handoff routes share, or a readable problem.
+async function handoffBody(c: Context): Promise<{ kind: "ok"; body: Record<string, unknown> } | { kind: "bad"; error: string }> {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return { kind: "bad", error: "Body must be a JSON object." };
+  const { directory, text } = body as Record<string, unknown>;
+  if (typeof directory !== "string") return { kind: "bad", error: "directory must be a string." };
+  if (typeof text !== "string" || text.trim() === "") return { kind: "bad", error: "text must be a non-empty string." };
+  return { kind: "ok", body: body as Record<string, unknown> };
+}
+
+app.post("/api/handoff/file", handoffLimit, async (c) => {
+  const parsed = await handoffBody(c);
+  if (parsed.kind === "bad") return badRequest(c, parsed.error);
+  const { directory, text, addToGitignore } = parsed.body as { directory: string; text: string; addToGitignore: unknown };
+  if (typeof addToGitignore !== "boolean") return badRequest(c, "addToGitignore must be true or false.");
+  const outcome = await writeHandoffFile(directory, text, addToGitignore);
+  return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
+});
+
+app.post("/api/handoff/opencode", handoffLimit, async (c) => {
+  const parsed = await handoffBody(c);
+  if (parsed.kind === "bad") return badRequest(c, parsed.error);
+  const { directory, text, mode, title } = parsed.body as { directory: string; text: string; mode: unknown; title: unknown };
+  if (mode !== "context" && mode !== "start") return badRequest(c, 'mode must be "context" or "start".');
+  if (typeof title !== "string") return badRequest(c, "title must be a string.");
+  const outcome = await sendToOpencode(directory, text, mode, title);
+  return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
 });
 
 // Where the page comes from.
