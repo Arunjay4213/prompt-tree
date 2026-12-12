@@ -158,7 +158,9 @@ function CombinedDocument({ conv }: { conv: Conversation }) {
             {modelName(output.model)}
           </span>
         )}
-        <OutputState output={output} />
+        <span className="shrink-0 whitespace-nowrap">
+          <OutputState output={output} />
+        </span>
         <span className="flex-1" />
         <span className="-mr-1.5 flex shrink-0">
           <IconButton
