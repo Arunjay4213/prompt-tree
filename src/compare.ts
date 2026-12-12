@@ -2,7 +2,7 @@
 // (plain text comparison in the browser, no model call), and the two requests of the comparison
 // table (suggest criteria, fill the table) with the parsing of their replies.
 
-import type { Conversation, Thread, Usage } from "../shared/api";
+import type { Conversation, SiblingSet, Usage } from "../shared/api";
 import { plainPreview, promptPreview } from "./text";
 import * as tree from "./tree";
 
@@ -164,22 +164,24 @@ const OPTION_CHARS = 6000; // of each option's text, so one long branch cannot c
 export const OPTIONS_HEADER = "The options, in order:";
 export const CRITERIA_HEADER = "The criteria, in order:";
 
-// One option of the table: a branch, its path number, and the text the model gets from it (its own
-// questions and answers, in order).
+// One option of the table: a card, its path number, and the text the model gets from it: the
+// answering turn, and for a branch also its later questions and answers, in order.
 export type TableOption = { threadId: string; number: string; title: string; text: string };
 
-export function tableOptions(conv: Conversation, turnId: string): TableOption[] {
+export function tableOptions(conv: Conversation, turnId: string, set: SiblingSet): TableOption[] {
   const numbers = tree.pathNumbers(conv);
-  return tree.comparableSiblings(conv, turnId).map((t: Thread) => ({
-    threadId: t.id,
-    number: numbers[t.id] ?? "?",
-    title: tree.threadTitle(t),
-    text: t.turns
-      .filter(tree.canBranchFrom)
-      .map((turn) => `Question: ${promptPreview(turn.prompt).trim()}\n\nAnswer:\n${turn.answer.trim()}`)
-      .join("\n\n")
-      .slice(0, OPTION_CHARS),
-  }));
+  return tree.comparableSiblings(conv, turnId, set).map(({ thread, turn }) => {
+    const turns = thread.parent?.turnId === turnId ? thread.turns.filter(tree.canBranchFrom) : [turn];
+    return {
+      threadId: thread.id,
+      number: numbers[thread.id] ?? "?",
+      title: tree.threadTitle(thread),
+      text: turns
+        .map((t) => `Question: ${promptPreview(t.prompt).trim()}\n\nAnswer:\n${t.answer.trim()}`)
+        .join("\n\n")
+        .slice(0, OPTION_CHARS),
+    };
+  });
 }
 
 function optionsBlock(question: string, options: TableOption[]): string {

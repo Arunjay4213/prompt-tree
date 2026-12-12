@@ -167,8 +167,11 @@ Each answer shows which model wrote it.
 - In the composer's model picker, tick the box of more than one model.
   The send button becomes **Send to 2** (or 3, ...): one new card per model, all from the same point, all answering the same message at once, each titled with its model.
   Continue from any of them as from any card; untick the extra models to go back to one.
-  The first question of a new conversation always goes to one model, because the cards need an answer to branch from.
+- The start box has the same picker, so the first question can go to several models too (**Start with 2**).
+  The first ticked model answers in the first card; each other model answers the same question in a card beside it, labelled with the model.
+  Those cards never see the first card's answer: each model gets only the question.
 - **Compare** appears under an answer that has two or more branches with answers (made by Ask each, by several models, or by hand), and at the top of each of those branches.
+  For a first question sent to several models it is **Compare 2 answers**, and it includes the first card's own answer.
   It shows their first answers side by side, scrolling together; on a phone they take turns with tabs.
   Text only one answer says sits on a shaded band, text another answer also says is quieter.
   The marking is plain text comparison in the browser, with no model call.
@@ -181,6 +184,7 @@ Each answer shows which model wrote it.
 - Where the provider reports token usage, each answer shows its tokens in and out, and the panel header shows the sum for the card.
   OpenAI, Anthropic, opencode and most OpenAI-compatible servers report usage; opencode also reports a cost, which is then shown.
   prompt-tree keeps no price list, so no other cost is shown.
+- The model picker in the Output tab picks the model for Combine only; it does not change the composer's ticks.
   Demo mode shows estimated counts (about four characters per token).
 
 ### Reading mode

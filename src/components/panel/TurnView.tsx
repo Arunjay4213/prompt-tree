@@ -34,10 +34,11 @@ type TurnFacts = {
   retry: string | null;
   remove: string | null;
   tip: boolean; // the first-use tip goes under this turn
-  compare: number; // branches from this turn whose answers can be compared (Compare shows from 2)
+  answers: number; // answers to this turn's message (it and its same-message branches); Compare shows from 2
+  branches: number; // branches after this turn whose answers can be compared; Compare shows from 2
 };
 
-const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false, compare: 0 };
+const NO_FACTS: TurnFacts = { clipped: false, excerpts: 0, split: "Turn not found", retry: "Turn not found", remove: "Turn not found", tip: false, answers: 0, branches: 0 };
 const NONE: never[] = [];
 
 function reason(allowed: tree.Allowed): string | null {
@@ -74,7 +75,8 @@ export const TurnView = memo(function TurnView({
         retry: reason(tree.retryAllowed(conv, turn.id)),
         remove: reason(tree.removeAllowed(conv, turn.id)),
         tip: role === "own" && s.tip.kind === "pending" && s.tip.conversationId === conv.id && tree.rootThread(conv).turns[0]?.id === turn.id,
-        compare: tree.comparableSiblings(conv, turn.id).length,
+        answers: tree.comparableSiblings(conv, turn.id, "answers").length,
+        branches: tree.comparableSiblings(conv, turn.id, "branches").length,
       };
     }),
   );
@@ -212,15 +214,27 @@ export const TurnView = memo(function TurnView({
           <ActionButton icon={Copy} testId="turn-copy" tip="Copies this answer as markdown." disabledReason={hasAnswer ? null : "There is no answer to copy"} onClick={copy}>
             Copy
           </ActionButton>
-          {facts.compare >= 2 && (
+          {facts.answers >= 2 && (
+            <ActionButton
+              icon={Columns3}
+              testId="turn-compare-answers"
+              tip="Shows every model's answer to this message side by side, this one included, with what they share and what is unique to each marked."
+              disabledReason={null}
+              onClick={() => startCompare(turn.id, "answers")}
+            >
+              Compare <span className="num">{facts.answers}</span> answers
+            </ActionButton>
+          )}
+          {facts.branches >= 2 && (
             <ActionButton
               icon={Columns3}
               testId="turn-compare"
               tip="Shows the answers of the cards that branch from here side by side, with what they share and what is unique to each marked."
               disabledReason={null}
-              onClick={() => startCompare(turn.id)}
+              onClick={() => startCompare(turn.id, "branches")}
             >
-              Compare <span className="num">{facts.compare}</span>
+              Compare <span className="num">{facts.branches}</span>
+              {facts.answers >= 2 && " branches"}
             </ActionButton>
           )}
           {role === "own" && (

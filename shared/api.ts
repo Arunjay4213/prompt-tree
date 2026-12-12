@@ -52,6 +52,7 @@ export type Thread = {
   branchesView: BranchesView;
   turns: Turn[];
   createdAt: number;
+  branchKind?: BranchKind; // how a branch relates to the turn it leaves from; missing means "after"
 };
 
 // A clip is something the user picked for the final output.
@@ -92,17 +93,30 @@ export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 
 // ---------- Many models and comparing ----------
 
+// How a branch relates to the turn it leaves from (`parent.turnId`).
+// after:        it continues after that turn: its context includes that turn's question and answer.
+// same-message: it answers that turn's message again, with another model (a first question sent to
+//               several models). Its context stops before that turn, and its first turn repeats
+//               that turn's prompt. It never sees the parent's answer.
+export type BranchKind = "after" | "same-message";
+
+// Which siblings of a turn are compared.
+// answers:  the answers to that turn's message: the turn itself and its same-message branches.
+// branches: the branches that continue after it (Ask each, a message sent to several models, by hand).
+export type SiblingSet = "answers" | "branches";
+
 // Tokens one answer used, as the provider reported them. inputTokens counts everything sent,
 // cached or not. costUsd is set only when the provider itself reported a price (opencode does);
 // prompt-tree keeps no price list, so it is null for every other provider.
 export type Usage = { inputTokens: number; outputTokens: number; costUsd: number | null };
 
-// A comparison table filled by the model from sibling branches: the branches that leave from
-// `turnId` are the rows (in `rows` order), `criteria` are the columns. Each cell is short text taken
-// from that row's branch. One table per turn; a new one replaces the old one.
+// A comparison table filled by the model from one set of siblings of `turnId` (`set`): each card is
+// a row (in `rows` order), `criteria` are the columns. Each cell is short text taken from that row's
+// card. One table per turn and set; a new one replaces the old one.
 export type ComparisonTable = {
   id: string;
   turnId: string;
+  set?: SiblingSet; // missing means "branches"
   criteria: string[];
   rows: { threadId: string; cells: string[] }[];
   model: string | null;

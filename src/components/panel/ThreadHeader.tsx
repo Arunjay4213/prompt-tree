@@ -1,7 +1,7 @@
 import { Columns3, GitBranchPlus } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { Conversation, Thread } from "../../../shared/api";
+import type { Conversation, SiblingSet, Thread } from "../../../shared/api";
 import {
   branchFromSameMessage,
   deleteThread,
@@ -31,6 +31,7 @@ type HeaderFacts = {
   merge: string | null; // null: allowed; otherwise why not
   below: number; // cards below this one
   compareTurn: string | null; // the turn this branch and its siblings leave from, when they can be compared
+  compareSet: SiblingSet;
   compareCount: number;
   // What this card's own answers used (tree.cardUsage), flattened so the facts compare shallowly.
   tokensIn: number;
@@ -56,11 +57,12 @@ function headerFacts(conv: Conversation, thread: Thread): HeaderFacts {
 }
 
 function compareFacts(conv: Conversation, thread: Thread) {
-  const compareTurn = tree.compareTurnOf(conv, thread.id);
+  const found = tree.compareSetOf(conv, thread.id);
   const usage = tree.cardUsage(thread);
   return {
-    compareTurn,
-    compareCount: compareTurn ? tree.comparableSiblings(conv, compareTurn).length : 0,
+    compareTurn: found?.turnId ?? null,
+    compareSet: found?.set ?? ("branches" as SiblingSet),
+    compareCount: found ? tree.comparableSiblings(conv, found.turnId, found.set).length : 0,
     tokensIn: usage.inputTokens,
     tokensOut: usage.outputTokens,
     costUsd: usage.costUsd,
@@ -121,8 +123,12 @@ export const ThreadHeader = memo(function ThreadHeader({
                 size="sm"
                 icon={Columns3}
                 data-testid="header-compare"
-                tip="Shows this card's answer next to its sibling cards' answers, with what they share and what is unique to each marked."
-                onClick={() => startCompare(facts.compareTurn!)}
+                tip={
+                  facts.compareSet === "answers"
+                    ? "Shows every model's answer to this question side by side, with what they share and what is unique to each marked."
+                    : "Shows this card's answer next to its sibling cards' answers, with what they share and what is unique to each marked."
+                }
+                onClick={() => startCompare(facts.compareTurn!, facts.compareSet)}
               >
                 Compare <span className="num">{facts.compareCount}</span>
               </Button>

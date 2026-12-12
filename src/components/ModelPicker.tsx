@@ -2,7 +2,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown } from "lucide-react";
 import { useRef } from "react";
 import type { ModelInfo } from "../../shared/api";
-import { chooseModel, selectModels, toggleModelTicked, useStore } from "../store";
+import { chooseCombineModel, chooseModel, selectModels, toggleModelTicked, useCombineModel, useStore } from "../store";
 import { modelName } from "../text";
 import { MENU_CONTENT } from "./Menu";
 import { ICON, Tip } from "./ui";
@@ -19,21 +19,25 @@ const ROW = "flex h-[34px] cursor-pointer items-center gap-2 rounded-cell px-2 t
 // The model the next message uses: a ghost button with the model name that opens a menu of the
 // available models, grouped by provider, the current one checked. Hidden when the server offers
 // one model or none. `className` sets the button's room in its row (it truncates the name).
-// several: the composer's picker, where more than one model can be ticked (the box on a row, or
-// Space). A click on a row's name still picks only that model. Elsewhere (the start box, Combine)
-// the picker picks one model, and the first ticked model is the one shown.
-export function ModelPicker({ className = "", several = false }: { className?: string; several?: boolean }) {
+// several: the composer's and the start box's picker, where more than one model can be ticked (the
+// box on a row, or Space). A click on a row's name still picks only that model.
+// combine: the Output tab's picker, which picks the model for Combine only and leaves the ticks alone.
+export function ModelPicker({ className = "", several = false, combine = false }: { className?: string; several?: boolean; combine?: boolean }) {
   const models = useStore(selectModels);
   const choice = useStore((s) => s.modelChoice);
+  const combineChoice = useCombineModel((s) => s.combine);
   // Whether the pointer went down on a row's box: then the row ticks instead of picking.
   const onBox = useRef(false);
   if (models.length < 2 || choice.kind === "none") return null;
   const ticked = choice.kind === "chosen" ? [choice.id] : choice.ids;
-  const primary = ticked[0]!;
+  const combineId = combineChoice.kind === "chosen" && models.some((m) => m.id === combineChoice.id) ? combineChoice.id : null;
+  const primary = combine && combineId !== null ? combineId : ticked[0]!;
   const current = models.find((m) => m.id === primary);
   const many = several && choice.kind === "several";
   const label = many ? `${ticked.length} models` : modelName(primary);
-  const tip = many
+  const tip = combine
+    ? `Model for Combine: ${current ? `${current.providerName} ${current.name}` : modelName(primary)}`
+    : many
     ? `The next message goes to each: ${ticked.map(modelName).join(", ")}`
     : current
       ? `Model for the next message: ${current.providerName} ${current.name}`
@@ -101,7 +105,7 @@ export function ModelPicker({ className = "", several = false }: { className?: s
                   );
                 })
               ) : (
-                <Menu.RadioGroup value={primary} onValueChange={chooseModel}>
+                <Menu.RadioGroup value={primary} onValueChange={combine ? chooseCombineModel : chooseModel}>
                   {items.map((m) => (
                     <Menu.RadioItem key={m.id} value={m.id} data-testid={`model-option-${m.id}`} className={ROW}>
                       <span className="flex w-4 shrink-0 justify-center">

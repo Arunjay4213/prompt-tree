@@ -114,7 +114,7 @@ function Combine({ output }: { output: FinalOutput }) {
         />
       </div>
       <div className="@container mt-3 flex items-center justify-end gap-3">
-        <ModelPicker className="max-w-[min(100%,40cqw)]" />
+        <ModelPicker combine className="max-w-[min(100%,40cqw)]" />
         {running ? (
           <Button icon={Square} data-testid="combine-stop" onClick={stopCombine}>
             Stop

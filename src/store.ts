@@ -4,7 +4,7 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread, Usage } from "../shared/api";
+import type { BranchKind, ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, SiblingSet, StreamEvent, Thread, Usage } from "../shared/api";
 import * as api from "./api";
 import * as compare from "./compare";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
@@ -1069,6 +1069,13 @@ export function sendFirstPrompt(prompt: string) {
   const rootId = tree.rootThread(conv).id;
   const result = tree.appendTurn(conv, rootId, prompt, chosenModel(), Date.now());
   writeConversation(conv.id, () => result.conv, "now");
+  // Several models ticked: the first one answers in the first card, each other one answers the same
+  // question in a sibling card of it that does not see that answer (a same-message branch).
+  const choice = get().modelChoice;
+  if (choice.kind === "several") {
+    const items = choice.ids.slice(1).map((id) => ({ title: modelCardTitle(id, choice.ids), prompt, model: id }));
+    fanOut(conv.id, (c) => c, rootId, result.turnId, items, "same-message", "keep");
+  }
   setDraft(rootId, "");
   set({ selectedThreadId: rootId, tab: "thread", compactView: "panel" });
   const tip = get().tip;
@@ -1229,7 +1236,7 @@ function finishSplit(threadId: string, split: SplitState, prompts: string[], mod
   const options = split.options.map((title, i) => ({ title, prompt: prompts[i] ?? title, model }));
   set((s) => ({ drafts: { ...s.drafts, [threadId]: "" } }));
   storeDraftsSoon(conv.id);
-  fanOut(conv.id, (c) => c, threadId, split.turnId, options);
+  fanOut(conv.id, (c) => c, threadId, split.turnId, options, "after");
 }
 
 export function dismissTip() {
@@ -1383,7 +1390,7 @@ export async function combine() {
   const open = openConversationNow();
   if (!open || open.clips.length === 0) return;
   const conversationId = open.id;
-  let model = chosenModel();
+  let model = combineModel();
   writeConversation(conversationId, () => tree.startOutput(open, model));
   if (get().health.kind === "loading") {
     // Started before any model was chosen: the run waits for health and takes the chosen model.
@@ -1589,13 +1596,15 @@ function fanOut(
   threadId: string,
   turnId: string,
   items: { title: string; prompt: string; model: string | null }[],
+  branchKind: BranchKind,
+  selection: "first-new" | "keep" = "first-new",
 ) {
   const conv = get().conversations[conversationId];
   if (!conv) return;
-  const result = tree.createOptionBranches(change(conv), threadId, turnId, items, Date.now());
+  const result = tree.createOptionBranches(change(conv), threadId, turnId, items, branchKind, Date.now());
   writeConversation(conversationId, () => result.conv, "now");
   const first = result.threadIds[0];
-  if (first && get().openId === conversationId) {
+  if (first && selection === "first-new" && get().openId === conversationId) {
     selectThread(first);
     set({ tab: "thread" });
     requestView(first, "reveal");
@@ -1635,7 +1644,7 @@ export function sendToModels(threadId: string, prompt: string) {
   const items = choice.ids.map((id) => ({ title: prefix + modelCardTitle(id, choice.ids), prompt, model: id }));
   setDraft(threadId, "");
   if (!last) dropDrafts([threadId]);
-  fanOut(conv.id, change, from.threadId, from.turnId, items);
+  fanOut(conv.id, change, from.threadId, from.turnId, items, "after");
 }
 
 // The comparison table being made, inside the compare view.
@@ -1656,7 +1665,7 @@ export type CompareView = "answers" | "table";
 // answer shown on a phone, where the answers take turns.
 export type CompareState =
   | { kind: "closed" }
-  | { kind: "open"; conversationId: string; turnId: string; view: CompareView; shown: number; flow: TableFlow };
+  | { kind: "open"; conversationId: string; turnId: string; set: SiblingSet; view: CompareView; shown: number; flow: TableFlow };
 const COMPARE_CLOSED: CompareState = { kind: "closed" };
 
 export const useCompare = create<{ compare: CompareState }>(() => ({ compare: COMPARE_CLOSED }));
@@ -1668,13 +1677,14 @@ function openCompare(): Extract<CompareState, { kind: "open" }> | null {
   return c.kind === "open" && c.conversationId === get().openId ? c : null;
 }
 
-// closed -> open, on the siblings that leave from a turn (at least two with an answer).
-export function startCompare(turnId: string) {
+// closed -> open, on one set of siblings of a turn (at least two with an answer).
+export function startCompare(turnId: string, set: SiblingSet) {
   const conv = openConversationNow();
-  if (!conv || tree.comparableSiblings(conv, turnId).length < 2) return;
+  const siblings = conv ? tree.comparableSiblings(conv, turnId, set) : [];
+  if (!conv || siblings.length < 2) return;
   const selected = get().selectedThreadId;
-  const index = tree.comparableSiblings(conv, turnId).findIndex((t) => t.id === selected);
-  setCompare({ kind: "open", conversationId: conv.id, turnId, view: "answers", shown: Math.max(0, index), flow: { kind: "idle" } });
+  const index = siblings.findIndex((x) => x.thread.id === selected);
+  setCompare({ kind: "open", conversationId: conv.id, turnId, set, view: "answers", shown: Math.max(0, index), flow: { kind: "idle" } });
 }
 
 // open -> closed. A table request that is running keeps running and saves its table.
@@ -1687,7 +1697,7 @@ export function showCompareView(view: CompareView) {
   const c = openCompare();
   const conv = openConversationNow();
   if (!c || !conv) return;
-  const first = view === "table" && c.flow.kind === "idle" && !tree.comparisonTable(conv, c.turnId);
+  const first = view === "table" && c.flow.kind === "idle" && !tree.comparisonTable(conv, c.turnId, c.set);
   setCompare({ ...c, view, flow: first ? { kind: "editing", criteria: [""], note: null } : c.flow });
 }
 
@@ -1721,7 +1731,7 @@ export function editTableCriteria() {
   const c = openCompare();
   const conv = openConversationNow();
   if (!c || !conv) return;
-  const criteria = c.flow.kind === "failed" ? c.flow.criteria : (tree.comparisonTable(conv, c.turnId)?.criteria ?? []);
+  const criteria = c.flow.kind === "failed" ? c.flow.criteria : (tree.comparisonTable(conv, c.turnId, c.set)?.criteria ?? []);
   setFlow({ kind: "editing", criteria: criteria.length > 0 ? criteria : [""], note: null });
 }
 
@@ -1737,8 +1747,8 @@ export function cancelTableEdit() {
 }
 
 // The request a table step sends, exactly as previewed.
-export function tableRequest(conv: Conversation, turnId: string, step: "criteria" | "fill", criteria: string[]) {
-  const options = compare.tableOptions(conv, turnId);
+export function tableRequest(conv: Conversation, turnId: string, set: SiblingSet, step: "criteria" | "fill", criteria: string[]) {
+  const options = compare.tableOptions(conv, turnId, set);
   const question = compare.tableQuestion(conv, turnId);
   const content = step === "criteria" ? compare.criteriaMessage(question, options) : compare.tableMessage(question, options, compare.cleanCriteria(criteria));
   return { system: step === "criteria" ? compare.CRITERIA_SYSTEM : compare.TABLE_SYSTEM, messages: [{ role: "user" as const, content }], options };
@@ -1752,7 +1762,7 @@ export async function suggestCriteria() {
   const before = c.flow.criteria;
   setFlow({ kind: "suggesting", criteria: before });
   const model = await chosenModelWhenReady();
-  const { system, messages } = tableRequest(conv, c.turnId, "criteria", before);
+  const { system, messages } = tableRequest(conv, c.turnId, c.set, "criteria", before);
   let reply = "";
   const target: StreamTarget = { kind: "table", conversationId: conv.id, turnId: c.turnId };
   void runStream(target, { system, messages, model }, (text) => (reply += text), (end) => {
@@ -1775,20 +1785,20 @@ export async function fillTable() {
   if (!c || !conv || c.flow.kind !== "editing") return;
   const criteria = compare.cleanCriteria(c.flow.criteria);
   if (criteria.length === 0) return;
-  const { conversationId, turnId } = c;
+  const { conversationId, turnId, set } = c;
   setFlow({ kind: "filling", criteria });
   const model = await chosenModelWhenReady();
-  const { system, messages, options } = tableRequest(conv, turnId, "fill", criteria);
+  const { system, messages, options } = tableRequest(conv, turnId, set, "fill", criteria);
   let reply = "";
   const target: StreamTarget = { kind: "table", conversationId, turnId };
   void runStream(target, { system, messages, model }, (text) => (reply += text), (end) => {
     const cells = end.kind === "complete" ? compare.parseTable(reply, options.length, criteria.length) : null;
     if (cells) {
-      const table = { id: tree.newId(), turnId, criteria, rows: options.map((o, i) => ({ threadId: o.threadId, cells: cells[i]! })), model, createdAt: Date.now() };
+      const table = { id: tree.newId(), turnId, set, criteria, rows: options.map((o, i) => ({ threadId: o.threadId, cells: cells[i]! })), model, createdAt: Date.now() };
       writeConversation(conversationId, (cv) => tree.setComparisonTable(cv, table), "now");
     }
     const now = openCompare();
-    if (!now || now.turnId !== turnId || now.flow.kind !== "filling") return;
+    if (!now || now.turnId !== turnId || now.set !== set || now.flow.kind !== "filling") return;
     if (cells) setFlow({ kind: "idle" });
     else if (end.kind === "stopped") setFlow({ kind: "editing", criteria, note: null });
     else {
@@ -1808,8 +1818,23 @@ export function stopTableRequest() {
 export function addTableToOutput(): "added" | "duplicate" {
   const c = openCompare();
   const conv = openConversationNow();
-  const table = c && conv ? tree.comparisonTable(conv, c.turnId) : undefined;
+  const table = c && conv ? tree.comparisonTable(conv, c.turnId, c.set) : undefined;
   const found = c && conv ? tree.findTurn(conv, c.turnId) : undefined;
   if (!conv || !table || !found) return "duplicate";
   return addExcerptClip(found.thread.id, found.turn.id, tree.tableMarkdown(conv, table));
+}
+
+// The model Combine uses. follow: the composer's (first ticked) model. chosen: picked in the Output
+// tab's picker, which leaves the composer's ticks alone.
+export type CombineModel = { kind: "follow" } | { kind: "chosen"; id: string };
+export const useCombineModel = create<{ combine: CombineModel }>(() => ({ combine: { kind: "follow" } }));
+
+export function chooseCombineModel(id: string) {
+  if (selectModels(get()).some((m) => m.id === id)) useCombineModel.setState({ combine: { kind: "chosen", id } });
+}
+
+// The chosen Combine model while the server still offers it, otherwise the composer's model.
+function combineModel(): string | null {
+  const c = useCombineModel.getState().combine;
+  return c.kind === "chosen" ? availableModel(c.id) : chosenModel();
 }

@@ -5,7 +5,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, CornerDownRight, Paperclip, Plus, Sparkles, Square, Table2, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ComparisonTable, Conversation, Thread } from "../../shared/api";
+import type { ComparisonTable, Conversation } from "../../shared/api";
 import { compareAnswers, usageLabel, type Block, type Sentence } from "../compare";
 import "../compare.css";
 import {
@@ -62,7 +62,7 @@ function CompareBody({ compare }: { compare: Open }) {
   const conv = useStore(selectOpenConversation);
   const turn = conv ? tree.findTurn(conv, compare.turnId) : undefined;
   if (!conv || !turn) return null;
-  const siblings = tree.comparableSiblings(conv, compare.turnId);
+  const siblings = tree.comparableSiblings(conv, compare.turnId, compare.set);
   const numbers = tree.pathNumbers(conv);
   return (
     <>
@@ -107,9 +107,9 @@ function CompareBody({ compare }: { compare: Open }) {
 
 // ---------- answers side by side ----------
 
-function AnswersView({ conv, siblings, numbers, shown }: { conv: Conversation; siblings: Thread[]; numbers: Record<string, string>; shown: number }) {
+function AnswersView({ conv, siblings, numbers, shown }: { conv: Conversation; siblings: tree.SiblingAnswer[]; numbers: Record<string, string>; shown: number }) {
   const compact = useLayout() === "compact";
-  const answers = siblings.map((t) => t.turns[0]!.answer);
+  const answers = siblings.map((x) => x.turn.answer);
   const key = answers.join("\u0000");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const comparison = useMemo(() => compareAnswers(answers), [key]);
@@ -159,7 +159,7 @@ function AnswersView({ conv, siblings, numbers, shown }: { conv: Conversation; s
       </div>
       {compact && (
         <div role="tablist" aria-label="Answer" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line-soft px-4 py-2">
-          {siblings.map((t, i) => (
+          {siblings.map(({ thread: t }, i) => (
             <button
               key={t.id}
               type="button"
@@ -181,7 +181,7 @@ function AnswersView({ conv, siblings, numbers, shown }: { conv: Conversation; s
       <div data-testid="compare-scroll" className="min-h-0 flex-1 overflow-auto">
         <div className="grid min-h-full min-w-full" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(${compact ? 0 : 320}px, 1fr))` }}>
           {columns.map((i, col) => (
-            <AnswerColumn key={siblings[i]!.id} conv={conv} thread={siblings[i]!} number={numbers[siblings[i]!.id] ?? ""} blocks={comparison.answers[i]!} marked={marked} first={col === 0} />
+            <AnswerColumn key={siblings[i]!.thread.id} conv={conv} answer={siblings[i]!} number={numbers[siblings[i]!.thread.id] ?? ""} blocks={comparison.answers[i]!} marked={marked} first={col === 0} />
           ))}
         </div>
       </div>
@@ -189,12 +189,12 @@ function AnswersView({ conv, siblings, numbers, shown }: { conv: Conversation; s
   );
 }
 
-function AnswerColumn({ conv, thread, number, blocks, marked, first }: { conv: Conversation; thread: Thread; number: string; blocks: Block[]; marked: boolean; first: boolean }) {
-  const turn = thread.turns[0]!;
+function AnswerColumn({ conv, answer, number, blocks, marked, first }: { conv: Conversation; answer: tree.SiblingAnswer; number: string; blocks: Block[]; marked: boolean; first: boolean }) {
+  const { thread, turn } = answer;
   const clipped = tree.answerClip(conv, turn.id) !== undefined;
-  const more = thread.turns.length - 1;
+  const more = thread.turns.length - 1 - thread.turns.findIndex((t) => t.id === turn.id);
   return (
-    <section data-testid="compare-column" className={`min-w-0 ${first ? "" : "border-l border-line-soft"}`}>
+    <section data-testid="compare-column" className={`@container min-w-0 ${first ? "" : "border-l border-line-soft"}`}>
       <div className="sticky top-0 z-10 border-b border-line-soft bg-bg px-4 pt-3 pb-2 min-[820px]:px-5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="label-sm num shrink-0 text-fg">{number}</span>
@@ -208,13 +208,13 @@ function AnswerColumn({ conv, thread, number, blocks, marked, first }: { conv: C
           <Tip content="Closes this view and selects this card, ready for your next message.">
             <button type="button" data-testid="compare-continue" onClick={() => continueFromCompared(thread.id)} className="action-btn">
               <CornerDownRight {...ICON} />
-              Continue from this one
+              <span className="@max-[339px]:sr-only">Continue from this one</span>
             </button>
           </Tip>
           <Tip content={clipped ? "Takes this answer out of the final output." : "Adds this answer to the final output."}>
             <button type="button" data-testid="compare-clip" onClick={() => toggleAnswerClip(thread.id, turn.id)} className={`action-btn ${clipped ? "action-btn-on" : ""}`}>
               {clipped ? <Check {...ICON} /> : <Paperclip {...ICON} />}
-              {clipped ? "In output" : "Add to output"}
+              <span className="@max-[339px]:sr-only">{clipped ? "In output" : "Add to output"}</span>
             </button>
           </Tip>
         </div>
@@ -269,7 +269,7 @@ function useTableModel(): string | null {
 }
 
 function TableView({ conv, compare, numbers }: { conv: Conversation; compare: Open; numbers: Record<string, string> }) {
-  const table = tree.comparisonTable(conv, compare.turnId);
+  const table = tree.comparisonTable(conv, compare.turnId, compare.set);
   const flow = compare.flow;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -285,7 +285,7 @@ function TableView({ conv, compare, numbers }: { conv: Conversation; compare: Op
             </Button>
           </div>
         ) : flow.kind === "idle" ? null : (
-          <CriteriaEditor conv={conv} turnId={compare.turnId} flow={flow} hasTable={table !== undefined} />
+          <CriteriaEditor conv={conv} compare={compare} flow={flow} hasTable={table !== undefined} />
         )}
       </div>
     </div>
@@ -375,12 +375,12 @@ function TableResult({ conv, table, numbers }: { conv: Conversation; table: Comp
 
 type EditingFlow = Exclude<TableFlow, { kind: "idle" } | { kind: "failed" }>;
 
-function CriteriaEditor({ conv, turnId, flow, hasTable }: { conv: Conversation; turnId: string; flow: EditingFlow; hasTable: boolean }) {
+function CriteriaEditor({ conv, compare, flow, hasTable }: { conv: Conversation; compare: Open; flow: EditingFlow; hasTable: boolean }) {
   const model = useTableModel();
   const running = flow.kind !== "editing";
   const criteria = flow.criteria;
   const usable = criteria.map((c) => c.trim()).filter((c) => c !== "");
-  const request = tableRequest(conv, turnId, "fill", criteria);
+  const request = tableRequest(conv, compare.turnId, compare.set, "fill", criteria);
   const preview = `${request.system}\n\n---\n\n${request.messages[0]!.content}`;
   const chars = preview.length;
   const set = (i: number, value: string) => setTableCriteria(criteria.map((c, j) => (j === i ? value : c)));
