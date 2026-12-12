@@ -762,7 +762,11 @@ export function layoutTree(
 
 // What the person picked to send: cards (thread ids), whether the output goes along, an optional
 // instruction (the task) and optional constraints (one per line) for the agent.
-export type HandoffPick = { threadIds: string[]; includeOutput: boolean; instruction: string; constraints: string };
+// cardTurns: "path" sends each picked card's turns on its path from the first question plus its own
+// (the default: an answer often depends on the turns above it); "own" sends only the picked cards'
+// own turns, for a shorter document.
+export type HandoffCardTurns = "path" | "own";
+export type HandoffPick = { threadIds: string[]; includeOutput: boolean; instruction: string; constraints: string; cardTurns: HandoffCardTurns };
 
 // ready:   the markdown document, and how many cards and turns it holds.
 // refused: nothing to send, with the reason.
@@ -814,7 +818,9 @@ export function placeLine(conv: Conversation, thread: Thread, numbers: Record<st
 // The document handed to a coding agent, short and in the order an agent reads best:
 // 1. a short header with the first question;
 // 2. the excerpts, each tagged with its branch: the output (when included), then the own messages
-//    of every picked card (cards in tree order, only turns with an answer);
+//    turns of every picked card: by default the turns on its path from the first question and its
+//    own, each shared turn written once; with cardTurns "own" only its own (cards in tree order,
+//    only turns with an answer);
 // 3. the constraints the person typed;
 // 4. the decisions with their reasons, the rejected options with theirs (so the agent does not
 //    bring them back), and the open questions marked "ask the user, do not guess", when the tree
@@ -828,12 +834,15 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
   if (picked.length === 0 && output.kind === "none" && !decided) return { kind: "refused", reason: "Select at least one card." };
 
   const numbers = pathNumbers(conv);
-  const pickedIds = new Set(picked.map((t) => t.id));
+  const included = new Set<string>();
+  for (const thread of picked) {
+    if (pick.cardTurns === "path") for (const { turn } of inheritedTurns(conv, thread.id)) included.add(turn.id);
+    for (const turn of thread.turns) included.add(turn.id);
+  }
   const cards: string[] = [];
   let turns = 0;
   for (const thread of treeOrder(conv)) {
-    if (!pickedIds.has(thread.id)) continue;
-    const written = thread.turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => canBranchFrom(turn));
+    const written = thread.turns.map((turn, index) => ({ turn, index })).filter(({ turn }) => included.has(turn.id) && canBranchFrom(turn));
     if (written.length === 0) continue;
     turns += written.length;
     const place = placeLine(conv, thread, numbers);
@@ -847,7 +856,9 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
   }
   if (cards.length === 0 && output.kind === "none" && !decided) return { kind: "refused", reason: "The selected cards have no answers yet." };
 
-  const first = rootThread(conv).turns[0]?.prompt.trim() ?? "";
+  // The first question is quoted in the header unless the excerpts already hold it (ROOT's first turn).
+  const firstTurn = rootThread(conv).turns[0];
+  const first = firstTurn && !included.has(firstTurn.id) ? firstTurn.prompt.trim() : "";
   const blocks: string[] = [
     `# Context from prompt-tree: ${conversationTitle(conv)}\n\n` +
       "This was worked out in prompt-tree, a chat that grows as a tree of branches; each branch saw only its own path back to ROOT. " +

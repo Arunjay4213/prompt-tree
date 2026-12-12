@@ -161,7 +161,8 @@ When the tree has worked something out, you can hand it to a coding agent as its
 Press the terminal button in the top bar (or Send to coding agent in the Output tab), then click the cards you want.
 Select branch on a card picks it and every card below it, and one switch adds the output (the combined document, or the collected clips).
 Send to coding agent opens a dialog with an optional task and optional constraints (one per line), a preview of the markdown document, and its size in characters and rough tokens.
-The document is short and ordered for an agent: the first question, then the excerpts (the output and the picked cards' own messages), each tagged with the branch it came from; the constraints; the decisions with their reasons; the rejected options with theirs, so the agent does not bring them back; the open questions, marked "ask the user, do not guess"; and the task last.
+The document is short and ordered for an agent: the first question, then the excerpts (the output, and the questions and answers of the picked cards on their path from the first question, each shared turn once), each tagged with the branch it came from; the constraints; the decisions with their reasons; the rejected options with theirs, so the agent does not bring them back; the open questions, marked "ask the user, do not guess"; and the task last.
+The switch "Only the picked cards' own messages" leaves out the turns above them, for a shorter document.
 
 - **opencode**: with `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set, prompt-tree creates a new session in your `opencode serve` for the project folder you type, with your normal agent and tools, and keeps it.
   Send as context only queues the document without calling a model; it reaches the agent with your first message in that session.

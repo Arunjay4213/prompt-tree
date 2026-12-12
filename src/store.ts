@@ -1465,7 +1465,7 @@ export function leavingLosesWork(): boolean {
 export function startSelecting(includeOutput: boolean) {
   const openId = get().openId;
   if (openId === null) return;
-  set({ handoff: { kind: "selecting", conversationId: openId, pick: { threadIds: [], includeOutput, instruction: "", constraints: "" } } });
+  set({ handoff: { kind: "selecting", conversationId: openId, pick: { threadIds: [], includeOutput, instruction: "", constraints: "", cardTurns: "path" } } });
 }
 
 // Any state -> idle: leaves select mode and closes the dialog.
@@ -1511,6 +1511,11 @@ export function setIncludeOutput(includeOutput: boolean) {
 
 export function setHandoffInstruction(instruction: string) {
   changePick((pick) => ({ ...pick, instruction }));
+}
+
+// path <-> own: whether picked cards bring the turns on their path from the first question.
+export function setHandoffCardTurns(cardTurns: tree.HandoffCardTurns) {
+  changePick((pick) => ({ ...pick, cardTurns }));
 }
 
 export function setHandoffConstraints(constraints: string) {

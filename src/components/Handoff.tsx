@@ -14,6 +14,7 @@ import {
   selectHandoff,
   selectOpenConversation,
   sendHandoff,
+  setHandoffCardTurns,
   setHandoffConstraints,
   setHandoffDirectory,
   setHandoffInstruction,
@@ -159,7 +160,8 @@ function Compose({
       <Dialog.Title className="text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">Send to coding agent</Dialog.Title>
       <Dialog.Description className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">
         {pick.includeOutput && output.kind !== "none" ? "The output and " : ""}
-        {plural(cards, "picked card")}, each tagged with its branch, then your constraints
+        {plural(cards, "picked card")}
+        {pick.cardTurns === "path" ? " with the messages on their path from the first question" : " with only their own messages"}, each tagged with its branch, then your constraints
         {tree.hasDecisions(conv) ? ", the decisions, rejected options and open questions" : ""}, and the task last.
       </Dialog.Description>
 
@@ -199,9 +201,14 @@ function Compose({
         >
           {text}
         </pre>
-        <CheckRow className="mt-2" checked={pick.includeOutput} onChange={setIncludeOutput} disabledReason={reason}>
-          {label}
-        </CheckRow>
+        <div className="mt-2 flex flex-wrap gap-x-4">
+          <CheckRow checked={pick.includeOutput} onChange={setIncludeOutput} disabledReason={reason}>
+            {label}
+          </CheckRow>
+          <CheckRow checked={pick.cardTurns === "own"} onChange={(on) => setHandoffCardTurns(on ? "own" : "path")} data-testid="handoff-own-only">
+            Only the picked cards' own messages
+          </CheckRow>
+        </div>
       </section>
 
       <section className="mt-5">
