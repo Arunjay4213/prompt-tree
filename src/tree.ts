@@ -1066,6 +1066,14 @@ export function placeLine(conv: Conversation, thread: Thread, numbers: Record<st
   return { number, from: `Branches from ${parentName}, after message ${at}.` };
 }
 
+// A same-message branch's first turn asks the turn it leaves from again (another model). Where both
+// turns are written, the question is written once: the copy shows only its answer.
+export function repeatsParentQuestion(conv: Conversation, thread: Thread, turn: Turn): Turn | null {
+  if (thread.branchKind !== "same-message" || !thread.parent || thread.turns[0]?.id !== turn.id) return null;
+  const parent = findTurn(conv, thread.parent.turnId)?.turn;
+  return parent && parent.prompt.trim() === turn.prompt.trim() ? parent : null;
+}
+
 // The document handed to a coding agent, short and in the order an agent reads best:
 // 1. a short header with the first question;
 // 2. the excerpts, each tagged with its branch: the output (when included), then the own messages
@@ -1109,6 +1117,11 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
       );
     }
     for (const { turn, index } of written) {
+      const asked = repeatsParentQuestion(conv, thread, turn);
+      if (asked && included.has(asked.id) && canBranchFrom(asked)) {
+        parts.push(`**Answer ${index + 1}** (to the same question, written above)\n\n${shiftHeadings(turn.answer.trim(), 3)}`);
+        continue;
+      }
       parts.push(`**Question ${index + 1}**\n\n${turn.prompt.trim()}\n\n**Answer ${index + 1}**\n\n${shiftHeadings(turn.answer.trim(), 3)}`);
     }
     cards.push(parts.join("\n\n"));
@@ -1117,7 +1130,12 @@ export function handoffDocument(conv: Conversation, pick: HandoffPick): HandoffD
 
   // The first question is quoted in the header unless the excerpts already hold it (ROOT's first turn).
   const firstTurn = rootThread(conv).turns[0];
-  const first = firstTurn && !included.has(firstTurn.id) ? firstTurn.prompt.trim() : "";
+  // A same-message card that asks the first question again also holds it.
+  const restated = [...included].some((id) => {
+    const at = findTurn(conv, id);
+    return at !== undefined && canBranchFrom(at.turn) && repeatsParentQuestion(conv, at.thread, at.turn)?.id === firstTurn?.id;
+  });
+  const first = firstTurn && !included.has(firstTurn.id) && !restated ? firstTurn.prompt.trim() : "";
   const blocks: string[] = [
     `# Context from prompt-tree: ${conversationTitle(conv)}\n\n` +
       "This was worked out in prompt-tree, a chat that grows as a tree of branches; each branch saw only its own path back to ROOT. " +
