@@ -29,7 +29,7 @@ const GENERIC_ANSWER = [
   "### Ask each\n\nType one question and press Ask each. It becomes one card per option, and all of them are answered at once.",
   "### Combine\n\nAdd the answers you like to the output, then combine them into one document in the Output tab.",
   "- The suggested question on the start screen replays answers recorded from a real model.\n- Any other question gets this sample answer.",
-  "For real answers, put an API key in `.env` and start the app with:\n\n```sh\npnpm dev\n```",
+  "For real answers, start prompt-tree with an API key in the environment, for example:\n\n```sh\nOPENAI_API_KEY=sk-... npx prompt-tree-app\n```\n\nIt also finds a running Ollama by itself. From a clone, put the key in `.env` and run `pnpm dev`.",
 ].join("\n\n");
 
 // Trimmed, lower case, whitespace collapsed.

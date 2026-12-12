@@ -81,6 +81,10 @@ export type FinalOutput = {
   decisionRecord?: DecisionRecordUse; // missing means "left_out"
 };
 
+// Where an imported conversation came from (src/importChats.ts). Conversations made here have none.
+export type ImportSource = "chatgpt" | "claude" | "openwebui";
+export type ImportInfo = { source: ImportSource; sourceId: string; importedAt: number };
+
 export type Conversation = {
   id: string; // must match CONVERSATION_ID_PATTERN
   title: string;
@@ -92,6 +96,7 @@ export type Conversation = {
   output: FinalOutput;
   checklist?: Checklist | null; // missing or null: no points were split out
   goal?: string; // what the person is trying to decide or make; "" or missing: no goal
+  imported?: ImportInfo; // set on conversations brought in with Import chats; absent otherwise
 };
 
 // ---------- Decide and deliver ----------
@@ -140,7 +145,8 @@ export type ContextPin =
 
 export type ContextStart = { kind: "path" } | { kind: "summary"; text: string };
 
-export type ConversationSummary = { id: string; title: string; updatedAt: number };
+// imported: the app the conversation was imported from, when it was imported.
+export type ConversationSummary = { id: string; title: string; updatedAt: number; imported?: ImportSource };
 
 export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 
@@ -179,7 +185,7 @@ export type ServerMode = "live" | "demo" | "no_key";
 // One model the server can use.
 // id:           `<provider>:<model name>`, for example `openai:gpt-6-luna`; this is what requests name
 // name:         the model name alone, for example `gpt-6-luna`
-// provider:     one of `openai`, `anthropic`, `compatible`, `demo`
+// provider:     one of `openai`, `anthropic`, `compatible`, `ollama`, `opencode`, `demo`
 // providerName: the label to show: `OpenAI`, `Anthropic`, the configured name of the compatible
 //               endpoint, or `Demo`
 export type ModelInfo = { id: string; name: string; provider: string; providerName: string };

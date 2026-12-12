@@ -149,11 +149,12 @@ Full window, no page scroll. Three columns separated by 1px `line` hairlines. Al
 ### Sidebar
 
 - Top (48px, bottom hairline): the mark and the wordmark `prompt-tree` (sans 15px weight 500, tracking -0.01em). The mark is a small tree glyph drawn with 1.5px lines and filled dots, like the Blamingo diagrams: one dot on the left, lines with right angles to three dots on the right, the middle one orange.
-- A full-width primary button "New conversation" with a plus icon and the key hint.
+- A full-width primary button "New conversation" with a plus icon and the key hint, and under it a full-width small ghost button "Import chats" (`FileUp` icon) that opens the import dialog.
 - Label `CONVERSATIONS`.
 - List rows, 1px `line-soft` divider between rows: title (UI text, one line, ellipsis), below it a mono small label `6 THREADS · 2H AGO`.
   Active row: a 2px fg bar on the left edge and background surface. Hover: background surface.
   On hover a ghost trash button appears at the right; it opens the confirm dialog.
+  An imported conversation names its source before the time: `CHATGPT · OCT 28`.
   A row whose conversation is in conflict shows a 6px fail dot and `CONFLICT` in the fail color in place of the time; a failed save shows `NOT SAVED` the same way.
 
 ### Top bar
@@ -328,6 +329,14 @@ The header is always visible.
    Above the box, when a source changed: a surface box with one sentence naming the branches and how many parts may be out of date, and a small secondary `Combine again`.
 6. **Decision record** (once a branch is chosen or rejected): label `DECISION RECORD` with `1 CHOSEN · 1 REJECTED · 2 OPEN QUESTIONS`, the record as markdown in a line box (accent border and an `IN OUTPUT` tag when added), then the labelled check box `Add to the output` and a small secondary `Copy record`.
 7. **Export the tree**: label, one muted line, small secondary buttons `Tree as Markdown` and `Tree as JSON Canvas`.
+
+### Import chats
+
+- **Dialog**: the confirm dialog's box, 640px wide, aligned near the top. Title `Import chats`; the steps replace each other inside the same box.
+- **Choose**: one muted paragraph (what happens, and that the file never leaves the browser), then one line per app on how to get its export, between hairlines, with file names in mono 12px. Problems with the last file are listed in the fail color. Buttons: Cancel (secondary), `Choose file` (primary, `FileUp`).
+- **Reading / importing**: a live dot with one line (`Reading the file`, `Importing 12 of 40 chats`) and the file name or a short note in mono 12px under it.
+- **List**: one muted line with the counts (`45 ChatGPT chats, 19 with branches.`), a search field with a `Search` icon, then the labelled check box `All` (all matches) with `N CHATS PICKED` as a small label on the right, then rows on `line-soft` hairlines: a 16px check box, the title (UI text, one line, ellipsis), and a small label row `OCT 28 · 15 MESSAGES · ⑂ 4 BRANCHES`, where the branch count is fg with a 12px `GitBranch` icon. A chat imported before is drawn muted with `ALREADY IMPORTED` and cannot be picked; those rows sit at the bottom. The list scrolls inside the dialog (at most 46vh). Chats with branches come first and start picked. Buttons: `Choose another file` (secondary) and `Import N chats` (primary, disabled with a reason while nothing is picked).
+- **Done**: one line with what was imported and what was already there; Close (secondary) and `Open <title>` (primary).
 
 ### Send to a coding agent
 
