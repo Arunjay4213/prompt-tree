@@ -14,7 +14,9 @@ import {
 import { useLayout } from "./layout";
 import { ImportChats } from "./ImportChats";
 import { SOURCE_LABEL } from "../importChats";
+import { selectConversationAsk, useExplorations, type ConversationAsk } from "../explorations";
 import { relativeTime } from "../text";
+import { AskMark } from "./Exploration";
 import * as tree from "../tree";
 import { Button, ConfirmDialog, IconButton, Label, LabelSm, LiveDot, Skeleton, Tip } from "./ui";
 
@@ -194,8 +196,10 @@ const ListedRow = memo(function ListedRow({
   // A plain string, so the row does not redraw while text streams.
   const saveKind = useStore((s) => s.saveStates[summary.id]?.kind ?? "saved");
   const alert: RowAlert = saveKind === "conflict" ? "conflict" : saveKind === "failed" ? "not-saved" : "none";
+  const ask = useExplorations(selectConversationAsk(summary.id));
   return (
     <Row
+      ask={ask}
       id={summary.id}
       title={title}
       meta={summary.imported ? `${SOURCE_LABEL[summary.imported]} · ${relativeTime(summary.updatedAt, now)}` : relativeTime(summary.updatedAt, now)}
@@ -228,10 +232,12 @@ const Row = memo(function Row({
   meta,
   alert = "none",
   live = false,
+  ask = "none",
   active,
   onOpen,
   onDelete,
 }: {
+  ask?: ConversationAsk;
   id: string;
   title: string;
   meta: string;
@@ -256,10 +262,18 @@ const Row = memo(function Row({
         >
           <span className="block truncate text-[13.5px] leading-[1.3] font-medium tracking-[-0.005em]">{title}</span>
           {alert === "none" ? (
-            <span className="label-sm mt-1 flex items-center gap-2">
-              {live && <LiveDot />}
-              {meta}
-            </span>
+            <>
+              {/* A waiting exploration gets its own line, so the time below it is never cut. */}
+              {ask !== "none" && (
+                <span className="label-sm mt-1 flex items-center gap-2">
+                  <AskMark ask={ask} />
+                </span>
+              )}
+              <span className="label-sm mt-1 flex items-center gap-2">
+                {live && <LiveDot />}
+                <span className="truncate">{meta}</span>
+              </span>
+            </>
           ) : (
             <span className="label-sm mt-1 flex items-center gap-2 text-fail" data-testid="row-alert">
               <span className="dot bg-fail" aria-hidden />

@@ -263,6 +263,26 @@ What the agent gets:
 
 Only programs on your own machine can reach it: the server listens on 127.0.0.1, and a request from a web page (a foreign `Origin` or `Host`) is refused.
 
+### The agent brings you in
+
+When a coding agent connected over MCP (see above) reaches a choice that is yours to make, it can open an exploration in your tree instead of picking for you or asking in a long terminal message.
+Setup is the same one line as above; nothing else to install.
+
+- The agent calls `open_exploration` with the question, a few sentences of context and the options it sees, each with its case. No model call is made.
+- A new conversation (or a branch under a card it names) appears with the question card and one card per option, each marked with a robot as written by the agent. The sidebar row says `Agent waiting` or `Your decision`, and the agent gives you the link.
+- You decide with everything the app has: ask a follow-up in any option, Ask each, mark options chosen or rejected with a reason.
+- A bar above the tree says whether the agent is waiting right now, was waiting and left, or has not started waiting. `Send back to agent` opens a dialog that shows exactly what the agent will get: what you chose and rejected with your reasons, what is still open, an optional note, and any cards you pick to include in full.
+- The agent waits with one blocking call, `wait_for_decision`. Only your Send back, or an end, wakes it. After a few minutes it answers "still waiting" and the agent calls again: 4 minutes for agents that ask for progress updates (Claude Code), 50 seconds otherwise, because Claude Code gives up on a request that has not started answering after 60 seconds.
+- After you send, the bar shows `Sent`, then `seen` once a waiting call took it. If no agent is waiting, the decision is kept and delivered to the next waiting call, and the bar says so. If the agent's connection drops while it is taking the decision, the take is undone.
+- Either side can end the exploration (`End` on the bar, or the agent's `end_exploration`). It then says who ended it, and a waiting call is told to stop. Closing the tab ends nothing.
+- `list_explorations` shows explorations still waiting for a decision, so a new agent session can pick one up.
+
+Optional, for Claude Code: a session-start hook that lists waiting explorations in every new session. Add it to your own `.claude/settings.json` if you want it (prompt-tree never installs it):
+
+```json
+{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "curl -sf http://127.0.0.1:8787/api/explorations | node -e \"let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const o=JSON.parse(s).filter(e=>e.status.kind==='open'&&!e.sends.some(x=>x.status.kind==='seen'));if(o.length)console.log('prompt-tree explorations waiting for a decision: '+o.map(e=>e.id+' \\\"'+e.question+'\\\"').join('; ')+'. Call wait_for_decision to pick one up.')})\" || true"}]}]}}
+```
+
 ### Import your ChatGPT or Claude history
 
 **Import chats**, under New conversation in the sidebar, brings in a data export from ChatGPT, Claude or Open WebUI.

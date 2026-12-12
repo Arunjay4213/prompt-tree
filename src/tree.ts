@@ -1307,14 +1307,17 @@ export function answerSideQuestion(
 // oldest first, when every version in between was such an addition. Each addition records the version
 // it was added to (basedOn) and the version it made (savedAt), so the chain is followed back from the
 // stored version. null when some version in between came from somewhere else (another tab).
+// One version can add several cards at once (an exploration: its question card and the option cards
+// below it); they share basedOn and come in stored order, parents first.
 export function agentBranchesSince(stored: Conversation, base: number): Thread[] | null {
   const added: Thread[] = [];
   let version = stored.updatedAt;
   while (version !== base) {
-    const thread = stored.threads.find((t) => t.askedBy?.savedAt === version);
-    if (!thread || !thread.askedBy || thread.askedBy.basedOn >= version) return null;
-    added.unshift(thread);
-    version = thread.askedBy.basedOn;
+    const threads = stored.threads.filter((t) => t.askedBy?.savedAt === version);
+    const basedOn = threads[0]?.askedBy?.basedOn;
+    if (basedOn === undefined || basedOn >= version || threads.some((t) => t.askedBy?.basedOn !== basedOn)) return null;
+    added.unshift(...threads);
+    version = basedOn;
   }
   return added;
 }
@@ -1751,4 +1754,89 @@ export function workSessionSource(conv: Conversation, threadId: string): { turn:
 export function workSessionCards(conv: Conversation): Thread[] {
   const cards = treeOrder(conv).filter((t) => workSessionSource(conv, t.id) !== null);
   return [...cards.filter((t) => decisionOf(t).kind === "chosen"), ...cards.filter((t) => decisionOf(t).kind !== "chosen")];
+}
+
+// ---------- the agent brings you in (explorations, see "The agent brings you in" in CLAUDE.md) ----------
+
+// What a coding agent gives open_exploration: the question, the short context the person needs to
+// decide, and the options it sees, each with its case.
+export type ExplorationOption = { title: string; case: string };
+export type ExplorationDraft = { question: string; context: string; options: ExplorationOption[] };
+
+// The question card's one turn: the question with its context, and the agent's list of options (a
+// numbered list of bold names, so the app offers its options as it does for any answer). No model
+// writes any of it; the turns carry the agent's name as their model (`agent:<name>`).
+function explorationTurns(draft: ExplorationDraft, model: string, now: number): { question: Turn; options: Turn[] } {
+  const prompt = draft.context.trim() === "" ? draft.question.trim() : `${draft.question.trim()}\n\n${draft.context.trim()}`;
+  const answer =
+    draft.options.length === 0
+      ? "I did not list options. Ask follow-ups or start branches here, mark what you choose or rule out, and send it back to me."
+      : `The options I see, each in its own card with my case for it:\n\n${draft.options.map((o, i) => `${i + 1}. **${o.title.trim()}**`).join("\n")}\n\nAsk a follow-up in any option, mark each one chosen or rejected with a reason, then send your decision back to me.`;
+  const turn = (p: string, a: string, at: number): Turn => ({ ...createTurn(p, model, at), answer: a, status: "complete" });
+  return {
+    question: turn(prompt, answer, now),
+    options: draft.options.map((o, i) => turn(`Option ${i + 1}: ${o.title.trim()}`, o.case.trim(), now + i + 1)),
+  };
+}
+
+// Adds the question card (as a branch after `parentTurn`, or as the root of an empty conversation)
+// and one branch card per option after its turn, every card marked as written by the agent.
+// Returns the question card's id.
+export function addExplorationCards(
+  conv: Conversation,
+  parent: { threadId: string; turnId: string } | null,
+  draft: ExplorationDraft,
+  askedBy: AskedBy,
+  now: number,
+): { conv: Conversation; cardId: string } {
+  const model = `agent:${askedBy.client ?? "coding-agent"}`;
+  const turns = explorationTurns(draft, model, now);
+  const title = cutTitle(plainPreview(draft.question)) || UNTITLED_THREAD;
+  const card: Thread = { ...createThread(parent, title, "user", [turns.question], now), askedBy };
+  const options = draft.options.map((o, i) => ({
+    ...createThread({ threadId: card.id, turnId: turns.question.id }, o.title.trim(), "user", [turns.options[i]!], now + i + 1),
+    askedBy,
+  }));
+  const threads = parent === null ? [card, ...conv.threads.slice(1)] : [...conv.threads, card];
+  const titled = parent === null ? { title, titleSource: "user" as const } : {};
+  return { conv: { ...conv, ...titled, threads: [...threads, ...options] }, cardId: card.id };
+}
+
+// The decision record of one exploration: the record of the conversation, keeping only the cards
+// below the question card.
+export function explorationRecord(conv: Conversation, cardId: string): DecisionRecord {
+  const below = subtreeIds(conv, cardId);
+  below.delete(cardId);
+  const r = decisionRecord(conv);
+  const keep = (items: RecordItem[]) => items.filter((i) => below.has(i.threadId));
+  return { decided: keep(r.decided), rejected: keep(r.rejected), open: keep(r.open) };
+}
+
+// Exactly what "Send back to agent" sends: the decision record of the exploration, the person's note,
+// and the own turns of the cards they picked. Built in the tab, so the preview is what is sent.
+export function explorationSendText(conv: Conversation, cardId: string, note: string, pickedIds: string[]): string {
+  const r = explorationRecord(conv, cardId);
+  const parts: string[] = [];
+  if (r.decided.length > 0) parts.push(`### Chosen\n\n${r.decided.map((i) => recordLine(i, "No reason given.")).join("\n")}`);
+  if (r.rejected.length > 0) parts.push(`### Rejected (do not bring these back)\n\n${r.rejected.map((i) => recordLine(i, "No reason given.")).join("\n")}`);
+  if (r.open.length > 0) {
+    // An option nobody asked about yet holds only the agent's own case: no question to quote.
+    const untouched = (i: RecordItem) => {
+      const thread = findThread(conv, i.threadId);
+      return thread !== undefined && thread.turns.length === 1 && thread.askedBy?.exploration !== undefined;
+    };
+    const lines = r.open.map((i) => recordLine(i, i.asked !== "" && !untouched(i) ? `Not decided. Last asked: "${i.asked}"` : "Not decided."));
+    parts.push(`### Still open (ask the person, do not guess)\n\n${lines.join("\n")}`);
+  }
+  if (r.decided.length === 0 && r.rejected.length === 0) parts.unshift("No option is marked chosen or rejected.");
+  if (note.trim() !== "") parts.push(`### Note from the person\n\n${note.trim()}`);
+  const numbers = pathNumbers(conv);
+  const picked = branchCards(conv, cardId).filter((id) => pickedIds.includes(id));
+  for (const id of picked) {
+    const thread = findThread(conv, id)!;
+    const turns = thread.turns.filter((t) => t.answer.trim() !== "");
+    const body = turns.map((t) => `**Question**\n\n${t.prompt.trim()}\n\n**Answer**\n\n${t.answer.trim()}`).join("\n\n");
+    parts.push(`### Card ${numbers[id] ?? "?"}, ${threadTitle(thread)} (picked by the person)\n\n${body || "No answered messages."}`);
+  }
+  return parts.join("\n\n");
 }

@@ -12,6 +12,8 @@ import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { AgentAnswerRequest, AgentStreamEvent, CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
 import { AGENT_TARGET, agentAnswer, startWorkSession } from "./agent";
 import { treeEvents } from "./events";
+import { endExploration, listExplorations, sendDecision } from "./explorations";
+import type { Changed } from "./explorations";
 import { OPENCODE_TARGET, projectFolder, sendToOpencode, writeHandoffFile } from "./handoff";
 import { MCP_PATH, mountMcp, refuseNonLocal } from "./mcp";
 import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
@@ -219,6 +221,30 @@ app.get("/api/events", (c) => {
   return treeEvents(c);
 });
 mountMcp(app);
+
+// ---------- The agent brings you in (explorations) ----------
+
+function explorationReply(c: Context, changed: Changed) {
+  switch (changed.kind) {
+    case "changed":
+      return c.json(changed.exploration);
+    case "missing":
+      return c.json({ error: "This exploration no longer exists." }, 404);
+    case "refused":
+      return c.json({ error: changed.reason }, 409);
+  }
+}
+
+app.get("/api/explorations", async (c) => c.json(await listExplorations()));
+
+app.post("/api/explorations/:id/send", bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.json({ error: "The decision is larger than 2 MB." }, 413) }), async (c) => {
+  const body: unknown = await c.req.json().catch(() => undefined);
+  const text = (body as { text?: unknown } | undefined)?.text;
+  if (typeof text !== "string" || text.trim() === "") return badRequest(c, "text must be a non-empty string.");
+  return explorationReply(c, await sendDecision(c.req.param("id"), text));
+});
+
+app.post("/api/explorations/:id/end", async (c) => explorationReply(c, await endExploration(c.req.param("id"), "person", "")));
 
 // Serve the built web app when it exists, so `pnpm build && pnpm start` runs everything from here.
 if (HAS_BUILT_APP) {

@@ -359,6 +359,14 @@ The header is always visible.
 - **Context view** of a project card: the description says the agent's session holds the path; the path section is `IN THE AGENT'S SESSION` without Leave out buttons, followed by one muted paragraph on why; the footer says what is sent now (goal, summary and pins, plus the new message) and how much the model reads from the session.
 - **Working session**: the first tab of the send dialog's agent switch in a project conversation. A box with an accent border, the label `THE AGENT CAN CHANGE FILES`, what the button does in fg, and one muted line that the planning sessions stay read-only; a `Continue from the session of` select (chosen branches first); a primary `Start working session`. Sent: an accent dot with `WORKING SESSION STARTED`, the session rows and the command box. The Output tab's `Send to coding agent` button is `Start working session` in a project conversation and opens the dialog with the output included.
 
+### The agent brings you in
+
+- **Exploration bar**: a full-width strip under the top bar, laid out like the conflict bar (one row from 700px of column width, buttons on a row below when narrower), background bg. Bottom hairline in accent while an agent is waiting or taking a decision (live), else `line`. A pulsing accent dot when live, a muted dot otherwise, a `line` dot when ended.
+  A mono small label (`DECISION FOR OPENCODE`, `DECISION SENT TO OPENCODE`, `EXPLORATION ENDED`), the question in 13.5px weight 500 (two lines at most), and one muted 13px sentence that says who is waiting and the last receipt ("Sent 2m ago, seen by opencode 1m ago."). On the right: `End` (secondary, small) and `Send back to agent` (primary, small, only when it can be used). An ended exploration has no buttons.
+- **Send back dialog**: the send dialog's box (640px, near the top). `NOTE` box, `INCLUDE CARDS IN FULL (OPTIONAL)` check rows with the path number (in a line-soft box of at most 172px with its own scroll), `WHAT IS SENT` with the size label and the exact text in mono 12px on surface (at most 220px, own scroll), then one muted line saying whether an agent is waiting, Cancel and the primary `Send back to agent` (disabled with the reason while nothing is marked and no note is written).
+- **Sidebar**: a row with an exploration waiting shows `AGENT WAITING` with an accent dot, or `YOUR DECISION` with a muted dot, on its own line above the time.
+- **Cards** written by an agent for an exploration carry the robot mark with the tooltip "Written by <agent> for your decision".
+
 ### Several models and comparing
 
 - **Model picker with ticks** (composer only): a muted line at the top of the menu says "Tick several to send the next message to each of them, one card per model."
