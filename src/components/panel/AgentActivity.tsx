@@ -2,9 +2,9 @@
 // ("read src/tide.js", "searched for RETRY_LIMIT"), while it works and after, then a quiet line with
 // how the session came about. Tokens and cost are on the answer's label row (Turn.usage).
 
-import { Check, FileText, Search, FolderTree, X, type LucideIcon } from "lucide-react";
+import { Check, FileText, FolderTree, Lock, Search, X, type LucideIcon } from "lucide-react";
 import type { AgentSessionOrigin, AgentToolLine, AgentTurn } from "../../../shared/api";
-import { ICON, LiveDot } from "../ui";
+import { ICON, LiveDot, Tip } from "../ui";
 
 function iconFor(line: AgentToolLine): LucideIcon {
   if (line.text.startsWith("read ")) return FileText;
@@ -32,9 +32,14 @@ function originNote(origin: AgentSessionOrigin | null): string | null {
 
 export function AgentActivity({ agent, live }: { agent: AgentTurn; live: boolean }) {
   const note = originNote(agent.origin);
-  if (agent.tools.length === 0 && (note === null || live)) return null;
   return (
     <div data-testid="agent-activity" className="mt-1 mb-3">
+      <Tip content="The agent could read, list and search the project's files, and could not change them or run commands.">
+        <p tabIndex={0} data-testid="agent-read-only" className="label-sm mb-1 flex w-fit items-center gap-1.5 text-muted outline-none">
+          <Lock {...ICON} size={12} />
+          {agent.agent} agent · read-only
+        </p>
+      </Tip>
       {agent.tools.length > 0 && (
         <ul aria-label="What the agent did" className="space-y-0.5">
           {agent.tools.map((line) => {

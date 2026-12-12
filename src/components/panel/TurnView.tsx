@@ -133,7 +133,7 @@ export const TurnView = memo(function TurnView({
       <div>
         <AnswerLabelRow>
           <span data-testid="turn-model" className="label-sm min-w-0 truncate">
-            {turn.agent ? `${turn.agent.agent} · ${modelName(turn.model).replace(/^opencode\//, "")} · read-only` : modelName(turn.model)}
+            {modelName(turn.model)}
           </span>
           <TurnState turn={turn} />
           {turn.usage && !inFlight && (
