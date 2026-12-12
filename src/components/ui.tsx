@@ -280,7 +280,7 @@ export function Toast() {
     <div
       role="status"
       aria-live="polite"
-      className={`label pointer-events-none absolute bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-cell bg-fg px-3 py-2 whitespace-nowrap text-bg transition-[opacity,translate] duration-300 ease-out-expo ${
+      className={`label pointer-events-none absolute bottom-6 left-1/2 z-30 w-max max-w-[calc(100%-32px)] -translate-x-1/2 rounded-cell bg-fg px-3 py-2 text-center text-balance text-bg transition-[opacity,translate] duration-300 ease-out-expo ${
         shown ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"
       }`}
     >

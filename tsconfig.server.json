@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2023"],
+    // DOM only for types: the MCP server (server/mcp.ts) runs the web app's pure tree logic
+    // (src/tree.ts), and src/text.ts next to it also holds browser helpers that the server never calls.
+    "lib": ["ES2023", "DOM"],
     "types": ["node"]
   },
   "include": ["server", "shared", "vite.config.ts"]

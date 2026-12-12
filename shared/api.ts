@@ -51,7 +51,16 @@ export type Thread = {
   branchesView: BranchesView;
   turns: Turn[];
   createdAt: number;
+  askedBy?: AskedBy; // absent: the person asked it in the app (every thread saved before this existed)
 };
+
+// A thread whose first question came from outside the app (see "Coding agents ask the tree" at the end).
+// agent: a coding agent asked it with the MCP tool ask_in_branch. The server saved the branch, with its
+//        answer, into the stored conversation as one new version: `basedOn` is the stored `updatedAt`
+//        it was added to and `savedAt` the `updatedAt` it was saved as. An open tab uses the two to
+//        tell that the versions it missed only added such branches. `client` is the agent's own name
+//        (for example "claude-code" or "opencode"), or null when it did not say.
+export type AskedBy = { kind: "agent"; client: string | null; basedOn: number; savedAt: number };
 
 // A clip is something the user picked for the final output.
 // "answer" means the whole answer of a turn (text is read from the turn when shown).
@@ -98,6 +107,8 @@ export const CONVERSATION_ID_PATTERN = /^[a-z0-9-]{8,64}$/;
 // POST   /api/complete               body: CompleteRequest -> text/event-stream of StreamEvent
 // POST   /api/handoff/opencode       body: OpencodeHandoffRequest -> OpencodeHandoffResult
 // POST   /api/handoff/file           body: FileHandoffRequest -> FileHandoffResult
+// GET    /api/events                 -> text/event-stream of TreeEvent (see the end of this file)
+// POST   /mcp                        the MCP endpoint for coding agents (see the end of this file)
 //
 // Errors on the JSON routes: non-2xx status with body { error: string }.
 //
@@ -138,6 +149,7 @@ export type Health = {
   defaultModel: string | null;
   demo?: { suggestedPrompt: string };
   handoff: { opencode: OpencodeTarget };
+  mcp?: { url: string }; // the MCP endpoint coding agents connect to; absent from servers older than it
 };
 
 export type SaveConflict = { error: string; currentUpdatedAt: number | null };
@@ -190,3 +202,15 @@ export type FileHandoffRequest = { directory: string; text: string; addToGitigno
 // present: it already did.
 // missing: it does not (the person did not ask to add it).
 export type FileHandoffResult = { path: string; relativePath: string; directory: string; command: string; gitignore: "added" | "present" | "missing" };
+
+// ---------- Coding agents ask the tree (MCP) ----------
+//
+// POST /mcp is an MCP server (Streamable HTTP) for coding agents such as Claude Code, opencode,
+// Codex CLI and Gemini CLI (server/mcp.ts). It reads conversations, and it has one write:
+// ask_in_branch adds a new branch with one answered turn to a stored conversation. A request whose
+// Host is not localhost, or that carries an Origin that is not localhost, is refused with 403.
+//
+// GET /api/events streams Server-Sent Events, one `data: <JSON TreeEvent>` line each, so an open tab
+// learns at once that a coding agent added a branch. A tab that missed an event (asleep, or not yet
+// connected) learns it from the 409 of its next save.
+export type TreeEvent = { type: "agent_branch"; conversationId: string; updatedAt: number; threadId: string; title: string; client: string | null };

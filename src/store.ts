@@ -4,7 +4,7 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread } from "../shared/api";
+import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread, TreeEvent } from "../shared/api";
 import * as api from "./api";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
 import * as tree from "./tree";
@@ -375,8 +375,13 @@ function saveNow(id: string, keepalive = false) {
     try {
       const result = await api.saveConversation(stamped, base, keepalive);
       if (result.kind === "conflict") {
-        // Another tab or window saved a newer version, or deleted it: stop saving and ask.
         unsaved.add(id);
+        // Only a coding agent's branches were added meanwhile: take them and save again.
+        if (await adoptAfterConflict(id)) {
+          saveNow(id);
+          return;
+        }
+        // Another tab or window saved a newer version, or deleted it: stop saving and ask.
         clearSaveTimer(slot);
         clearRetryTimer(slot);
         if (get().conversations[id]) setSaveState(id, { kind: "conflict", currentUpdatedAt: result.currentUpdatedAt });
@@ -606,6 +611,7 @@ let booted = false;
 export async function boot() {
   if (booted) return;
   booted = true;
+  watchAgentBranches();
   void api
     .getHealth()
     .then((health) => {
@@ -615,6 +621,7 @@ export async function boot() {
     .catch(() => set({ health: { kind: "unreachable" } }))
     .finally(() => healthSettled());
   await reloadList();
+  if (await openLinkedCard()) return;
   // The person may have opened or started a conversation while the list was loading.
   if (get().openId !== null) return;
   const lastId = readPref(PREF_LAST_CONVERSATION);
@@ -1557,4 +1564,104 @@ export async function sendHandoff(target: HandoffTarget, options: { addToGitigno
   // The person may have closed the dialog or left the conversation meanwhile.
   const now = get().handoff;
   if (now.kind === "sending" && now.conversationId === conversationId) set({ handoff: next });
+}
+
+// ---------- branches asked by a coding agent (MCP) ----------
+
+// A coding agent's ask_in_branch saves a new branch into the stored conversation (see "Coding agents"
+// in CLAUDE.md). This tab adds such branches to its own copy instead of treating them as a conflict:
+// when the server says so on GET /api/events, and when a save is refused with 409.
+// adopted:          the branches were added to this tab's copy, which is now based on the stored version
+// up_to_date:       the stored version is the one this copy is based on
+// changed_elsewhere: some version in between came from another tab, so the conflict bar decides
+// unavailable:      not cached here, never stored, in conflict already, or the server did not answer
+type AgentAdoption =
+  | { kind: "adopted"; branches: Thread[] }
+  | { kind: "up_to_date" }
+  | { kind: "changed_elsewhere" }
+  | { kind: "unavailable" };
+
+// Runs inside the conversation's save chain, so no save of it is in flight meanwhile. This tab's own
+// changes stay as they are: unsaved ones are saved later as usual, based on the stored version.
+async function adoptAgentBranches(id: string): Promise<AgentAdoption> {
+  const base = baseVersions.get(id);
+  if (typeof base !== "number" || inConflict(id)) return { kind: "unavailable" };
+  let result: api.LoadResult;
+  try {
+    result = await api.getConversation(id);
+  } catch {
+    return { kind: "unavailable" };
+  }
+  if (result.kind === "missing") return { kind: "unavailable" };
+  const stored = result.conversation;
+  if (stored.updatedAt === base) return { kind: "up_to_date" };
+  const branches = tree.agentBranchesSince(stored, base);
+  if (branches === null) return { kind: "changed_elsewhere" };
+  const current = get().conversations[id];
+  if (!current || inConflict(id) || baseVersions.get(id) !== base) return { kind: "unavailable" };
+  baseVersions.set(id, stored.updatedAt);
+  set((s) => ({
+    conversations: { ...s.conversations, [id]: tree.withAgentBranches(current, branches) },
+    list: s.list.map((c) => (c.id === id ? { ...c, updatedAt: stored.updatedAt } : c)),
+  }));
+  return { kind: "adopted", branches };
+}
+
+function announceAgentBranches(branches: Thread[]) {
+  const last = branches.at(-1);
+  if (!last) return;
+  const who = last.askedBy?.client ?? "A coding agent";
+  showToast(branches.length === 1 ? `${who} added a branch: ${tree.threadTitle(last)}` : `${who} added ${branches.length} branches`);
+}
+
+// The 409 path: a refused save first tries to adopt the agent's branches. Returns whether it did,
+// in which case the caller saves again on the new base. Called from inside the save chain.
+async function adoptAfterConflict(id: string): Promise<boolean> {
+  const adoption = await adoptAgentBranches(id);
+  if (adoption.kind !== "adopted") return false;
+  announceAgentBranches(adoption.branches);
+  return true;
+}
+
+// Listens, from boot (which runs once), for branches a coding agent adds. EventSource reconnects by
+// itself; an event missed while disconnected is caught by the 409 of the next save.
+function watchAgentBranches() {
+  if (typeof EventSource === "undefined") return;
+  // The page's own address goes along, so the links the server gives coding agents open this page.
+  const source = new EventSource(`/api/events?page=${encodeURIComponent(window.location.origin)}`);
+  source.onmessage = (message) => {
+    const event = JSON.parse(String(message.data)) as TreeEvent;
+    if (event.type !== "agent_branch") return;
+    const id = event.conversationId;
+    if (!get().conversations[id]) {
+      set((s) => ({ list: s.list.map((c) => (c.id === id ? { ...c, updatedAt: event.updatedAt } : c)) }));
+      return;
+    }
+    const slot = slotFor(id);
+    slot.chain = slot.chain.then(async () => {
+      const adoption = await adoptAgentBranches(id);
+      if (adoption.kind === "adopted") announceAgentBranches(adoption.branches);
+    });
+  };
+}
+
+// A link from a coding agent's MCP result: `?conversation=<id>&card=<thread id>` opens that
+// conversation with that card selected and in view (the card is optional). The query is removed
+// afterwards, so a reload opens the app as usual. Returns whether it opened the conversation.
+async function openLinkedCard(): Promise<boolean> {
+  const query = new URLSearchParams(window.location.search);
+  const id = query.get("conversation");
+  if (id === null) return false;
+  window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  if (!inList(id)) {
+    showToast("That conversation no longer exists");
+    return false;
+  }
+  await openConversation(id);
+  const conv = get().conversations[id];
+  const card = query.get("card");
+  if (get().openId !== id || !conv) return false;
+  if (card !== null && tree.findThread(conv, card)) openCardFromCanvas(card);
+  else if (card !== null) showToast("That card no longer exists");
+  return true;
 }

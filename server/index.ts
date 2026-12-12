@@ -3,8 +3,6 @@
 
 // First, so .env is in process.env before the model registry reads it.
 import "./env";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
@@ -12,13 +10,15 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
+import { treeEvents } from "./events";
 import { OPENCODE_TARGET, sendToOpencode, writeHandoffFile } from "./handoff";
+import { MCP_PATH, mountMcp } from "./mcp";
+import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
 import { SAMPLE } from "./demo/sample";
-import { deleteConversation, listConversations, PROJECT_ROOT, readConversation, saveConversation, seedDemoSample } from "./store";
+import { deleteConversation, listConversations, readConversation, saveConversation, seedDemoSample } from "./store";
 import type { BaseVersion } from "./store";
 
-const PORT = Number(process.env.PORT ?? 8787);
 
 const app = new Hono();
 
@@ -26,7 +26,13 @@ function badRequest(c: Context, error: string) {
   return c.json({ error }, 400);
 }
 
-const health: Health = { mode: MODE, models: MODELS, defaultModel: DEFAULT_MODEL, handoff: { opencode: OPENCODE_TARGET } };
+const health: Health = {
+  mode: MODE,
+  models: MODELS,
+  defaultModel: DEFAULT_MODEL,
+  handoff: { opencode: OPENCODE_TARGET },
+  mcp: { url: `http://127.0.0.1:${PORT}${MCP_PATH}` },
+};
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
 
 app.get("/api/health", (c) => c.json<Health>(health));
@@ -147,22 +153,19 @@ app.post("/api/handoff/opencode", handoffLimit, async (c) => {
   return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
 });
 
-// Where the page comes from.
-// vite:  `pnpm dev` or `pnpm dev:demo` runs Vite next to this server and Vite serves the page
-//        (pnpm names the script that started this server).
-// built: the built app in dist/, served from here (`pnpm build` then `pnpm start`).
-// none:  no built app, so this server answers the API only.
-type PageSource = "vite" | "built" | "none";
+// ---------- Coding agents ask the tree (MCP) ----------
 
-const DIST_DIR = join(PROJECT_ROOT, "dist");
-const HAS_BUILT_APP = existsSync(join(DIST_DIR, "index.html"));
-const PAGE_SOURCE: PageSource = ["dev:server", "dev:server:demo"].includes(process.env.npm_lifecycle_event ?? "") ? "vite" : HAS_BUILT_APP ? "built" : "none";
+app.get("/api/events", (c) => {
+  notePage(c.req.query("page"));
+  return treeEvents(c);
+});
+mountMcp(app);
 
 // Serve the built web app when it exists, so `pnpm build && pnpm start` runs everything from here.
 if (HAS_BUILT_APP) {
   app.use("*", serveStatic({ root: DIST_DIR }));
   app.get("*", async (c, next) => {
-    if (c.req.path.startsWith("/api")) return next();
+    if (c.req.path.startsWith("/api") || c.req.path === MCP_PATH) return next();
     return serveStatic({ root: DIST_DIR, path: "index.html" })(c, next);
   });
 }
@@ -196,4 +199,5 @@ function modeLine(): string {
 serve({ fetch: app.fetch, hostname: "127.0.0.1", port: PORT }, (info) => {
   console.log(addressLine(`http://127.0.0.1:${info.port}`));
   console.log(modeLine());
+  console.log(`MCP for coding agents: http://127.0.0.1:${info.port}${MCP_PATH}`);
 });

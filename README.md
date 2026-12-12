@@ -156,6 +156,32 @@ For every picked card the document holds the questions and answers on its path f
 The document goes only to your own disk and your own opencode server.
 Demo mode supports selecting, the preview, copy and save, and writing the Claude Code file; the opencode target shows how to set it up.
 
+### Let a coding agent ask the tree (MCP)
+
+prompt-tree is also an MCP server, so a coding agent can read your trees and ask them side questions from the terminal.
+The server prints its address at start: `http://127.0.0.1:8787/mcp` (or your `PORT`).
+Add it to your agent with one line (start prompt-tree first):
+
+- **Claude Code**: `claude mcp add --transport http prompt-tree http://127.0.0.1:8787/mcp` (add `--scope project` to write it to the project's `.mcp.json`, which is `{"mcpServers": {"prompt-tree": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}}`).
+- **opencode**: `opencode mcp add prompt-tree --url http://127.0.0.1:8787/mcp` (add `--global` for every project).
+- **Codex CLI**: `codex mcp add prompt-tree --url http://127.0.0.1:8787/mcp`, or in `~/.codex/config.toml`: `[mcp_servers.prompt-tree]` with `url = "http://127.0.0.1:8787/mcp"`.
+- **Gemini CLI**: `gemini mcp add --transport http prompt-tree http://127.0.0.1:8787/mcp`, or in `.gemini/settings.json`: `{"mcpServers": {"prompt-tree": {"httpUrl": "http://127.0.0.1:8787/mcp"}}}`.
+
+What the agent gets:
+
+- Tools to list conversations, search every card, read a conversation's outline, read one card with its whole path (the same context the model sees there), and read the output document.
+  Results are short by default and say how to read more.
+- **ask_in_branch**: the agent names a card and a question, and prompt-tree answers it in a new branch from that card, with your configured model (one model call; demo mode uses the demo answers).
+  The model sees only that card's path, so the agent explores a side question without filling its own context.
+  The branch is saved in your tree with a small robot mark, and an open prompt-tree tab shows it at once.
+- Every result links to the card in prompt-tree (`http://localhost:5173/?conversation=...&card=...`), so you can open a branch from the terminal, read it and continue it by hand.
+- Each card and each conversation outline as a resource, so you can attach a card with an @-mention (`@prompt-tree:` in Claude Code).
+- A `handoff` prompt that brings a conversation into the session, built by the same hand-off as Send to coding agent.
+  It is a slash command: `/mcp__prompt-tree__handoff latest 2,1.3 "Plan the change"` in Claude Code, `/prompt-tree:handoff` in opencode, `/handoff` in Gemini CLI.
+  Its arguments are the conversation (id, words of its title, or `latest`), the cards (default: all), and an instruction.
+
+Only programs on your own machine can reach it: the server listens on 127.0.0.1, and a request from a web page (a foreign `Origin` or `Host`) is refused.
+
 ### Models
 
 The model picker sits next to the composer buttons.
@@ -180,6 +206,7 @@ Alt+N starts a new conversation from anywhere in the app.
 ## Privacy
 
 - The server listens only on 127.0.0.1, so other machines cannot reach it.
+- The MCP endpoint for coding agents also refuses requests from web pages (a `Host` or `Origin` that is not localhost).
 - Your keys stay in `.env` on your machine and are sent only to the provider you configured.
 - Conversations are JSON files on your disk: `data/conversations`, or `data/demo` in demo mode.
 - Nothing is sent anywhere else: there are no analytics, and fonts and icons are bundled.

@@ -96,6 +96,7 @@ Use Radix primitives (`@radix-ui/react-tooltip`, `@radix-ui/react-dialog`, `@rad
 - Conflict bar layout: when the canvas column is wide, the message is on the left and the two buttons on the right; when it is narrow, the message takes the full width and the buttons sit on a row below it. Nothing overlaps at any width from 320px.
 - Conflict bar (a save was refused because the conversation changed elsewhere): a full-width strip at the top of the canvas column, under the top bar, background `bg`, bottom hairline in the fail color, a 6px fail dot, the message in UI text, and two small buttons on the right (secondary and ghost). The top bar save label reads `CONFLICT` in the fail color.
 - Toast ("Copied", "Not saved"): bottom center of the canvas, background fg, text bg, mono label style, radius 6, slides up 8px and fades, leaves after 1.8s.
+  A long toast wraps, centered, and stays 16px inside the canvas on each side.
 
 ### Corner ticks
 
@@ -191,6 +192,8 @@ Width 380. Background `bg`. Border 1px `line`. Radius 6. No shadow.
 ```
 
 - **Header** (padding 0 12, bottom hairline `line-soft` when open): path number as a mono number in faint (`ROOT` for the root thread), the title (card title style, one line, ellipsis), then on the right the turn count as a mono number, a `+3 HIDDEN` tag when branches are hidden (click shows them), and the fold chevron ghost button (rotates 180 degrees, 200ms).
+- **Asked by a coding agent**: a card whose question came from a coding agent (MCP `ask_in_branch`) shows a `Bot` icon (15px, stroke 1.5, `muted`) right after its path number, with the tooltip `ASKED BY <AGENT> THROUGH MCP`; in overview mode the same icon at 12px sits after the path number.
+  When an open tab receives such a branch, a toast says `<agent> added a branch: <title>`.
 - **Turn row** (padding 10 12): a 24px left gutter with the turn index as a mono number (`01`, `02`), then the prompt (card prompt style, max 2 lines) and the answer preview (plain text with markdown stripped; max 4 lines, or 6 lines when it is the card's only turn, so a one-turn card fills its minimum height with text instead of a blank band).
   Hover: background `surface` at 50% and two ghost buttons (clip toggle, branch) appear at the right end of the prompt's first line. That space is always reserved, so text never sits under a button.
 - **Clipped turn**: a 2px accent bar on the left edge of the row, the turn index in accent, and the clip toggle always visible in accent. If the turn has excerpt clips, a small "in output" tag `2 EXCERPTS`.

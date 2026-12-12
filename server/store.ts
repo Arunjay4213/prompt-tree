@@ -1,12 +1,13 @@
 // JSON file store for conversations: <folder>/<id>.json under the project root, where the folder is
 // data/demo in demo mode and data/conversations in every other mode, so demo and test
 // conversations never mix with real ones. The folder is chosen once at startup from the mode.
-// The server stores each conversation exactly as the web app sent it and never edits it.
+// The server stores each conversation exactly as the web app sent it. The one exception is
+// updateConversation at the end: a coding agent's side question adds a branch.
 
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import type { ConversationSummary } from "../shared/api";
+import type { Conversation, ConversationSummary } from "../shared/api";
 import { SAMPLE } from "./demo/sample";
 import { MODE } from "./model";
 
@@ -119,4 +120,26 @@ export function saveConversation(id: string, base: BaseVersion, conversation: un
 
 export function deleteConversation(id: string): Promise<void> {
   return withLock(id, () => rm(conversationPath(id), { force: true }));
+}
+
+// The one change the server makes to a conversation itself: a coding agent's side question
+// (ask_in_branch in server/mcp.ts) adds a branch. `change` gets the stored conversation and the
+// `updatedAt` the changed one will be saved with, and returns the changed conversation (with that
+// `updatedAt`) or a reason to refuse. It runs under the same lock as saves, so a save never lands
+// between the read and the write; a tab whose save was based on the older version gets a 409.
+export type UpdateOutcome<T> = { kind: "written"; conversation: Conversation; result: T } | { kind: "missing" } | { kind: "refused"; reason: string };
+export type Change<T> = { kind: "changed"; conversation: Conversation; result: T } | { kind: "refused"; reason: string };
+
+export function updateConversation<T>(id: string, change: (stored: Conversation, savedAt: number) => Change<T>): Promise<UpdateOutcome<T>> {
+  return withLock(id, async () => {
+    const text = await readConversation(id);
+    if (text === null) return { kind: "missing" };
+    const stored = JSON.parse(text) as Conversation;
+    // Always newer than the stored version, even when a tab's clock ran ahead of this one.
+    const savedAt = Math.max(Date.now(), stored.updatedAt + 1);
+    const changed = change(stored, savedAt);
+    if (changed.kind === "refused") return changed;
+    await writeConversation(id, changed.conversation);
+    return { kind: "written", conversation: changed.conversation, result: changed.result };
+  });
 }

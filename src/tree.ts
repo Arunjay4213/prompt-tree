@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { ChatMessage, Clip, Conversation, FinalOutput, Thread, TitleSource, Turn } from "../shared/api";
+import type { AskedBy, ChatMessage, Clip, Conversation, FinalOutput, Thread, TitleSource, Turn } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -866,4 +866,72 @@ export function roughTokens(text: string): number {
 export function branchCards(conv: Conversation, threadId: string): string[] {
   const ids = subtreeIds(conv, threadId);
   return treeOrder(conv).filter((t) => ids.has(t.id)).map((t) => t.id);
+}
+
+// ---------- side questions asked by a coding agent (MCP) ----------
+
+// The turn a side question on a card branches from: message `message` (1 for the first) when given,
+// else the card's last turn that can be branched from. Undefined when there is no such turn.
+export function sideQuestionTurn(thread: Thread, message: number | null): Turn | undefined {
+  if (message !== null) {
+    const turn = thread.turns[message - 1];
+    return turn && canBranchFrom(turn) ? turn : undefined;
+  }
+  return thread.turns.findLast(canBranchFrom);
+}
+
+// A new branch after `turnId` whose one turn asks `question`, still waiting for its answer, and the
+// messages the model gets for it (the branch's whole path, built by buildMessages like any turn).
+export function sideQuestionBranch(
+  conv: Conversation,
+  threadId: string,
+  turnId: string,
+  question: string,
+  model: string | null,
+  now: number,
+): { conv: Conversation; threadId: string; turnId: string; messages: ChatMessage[] } {
+  const branch = createBranch(conv, threadId, turnId, now);
+  const asked = appendTurn(branch.conv, branch.threadId, question, model, now);
+  return { conv: asked.conv, threadId: branch.threadId, turnId: asked.turnId, messages: buildMessages(asked.conv, asked.turnId) };
+}
+
+// The branch from sideQuestionBranch with its answer, marked as asked by a coding agent.
+export function answerSideQuestion(
+  conv: Conversation,
+  threadId: string,
+  turnId: string,
+  answer: string,
+  outcome: "complete" | "cut_off",
+  askedBy: AskedBy,
+): Conversation {
+  const answered = appendAnswerText(conv, turnId, answer);
+  const ended = outcome === "complete" ? completeTurn(answered, turnId) : truncateTurn(answered, turnId);
+  return { ...ended, threads: ended.threads.map((t) => (t.id === threadId ? { ...t, askedBy } : t)) };
+}
+
+// The branches a coding agent added to the stored conversation since the version a tab is based on,
+// oldest first, when every version in between was such an addition. Each addition records the version
+// it was added to (basedOn) and the version it made (savedAt), so the chain is followed back from the
+// stored version. null when some version in between came from somewhere else (another tab).
+export function agentBranchesSince(stored: Conversation, base: number): Thread[] | null {
+  const added: Thread[] = [];
+  let version = stored.updatedAt;
+  while (version !== base) {
+    const thread = stored.threads.find((t) => t.askedBy?.savedAt === version);
+    if (!thread || !thread.askedBy || thread.askedBy.basedOn >= version) return null;
+    added.unshift(thread);
+    version = thread.askedBy.basedOn;
+  }
+  return added;
+}
+
+// The tab's own copy with the agent's branches added. A branch whose message is gone from this copy
+// (its card was deleted here) is left out, like any branch below a deleted card.
+export function withAgentBranches(conv: Conversation, branches: Thread[]): Conversation {
+  let next = conv;
+  for (const branch of branches) {
+    if (findThread(next, branch.id) || !branch.parent || !findTurn(next, branch.parent.turnId)) continue;
+    next = { ...next, threads: [...next.threads, branch] };
+  }
+  return next;
 }

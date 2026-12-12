@@ -43,7 +43,8 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    // WEB_PORT moves the page; the server reads it too, for the links it gives coding agents.
+    port: Number(process.env.WEB_PORT ?? 5173),
     strictPort: true,
     proxy: { "/api": `http://127.0.0.1:${serverPort}` },
   },
