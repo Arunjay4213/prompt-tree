@@ -4,8 +4,9 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { ChatMessage, Conversation, ConversationSummary, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, StreamEvent, Thread } from "../shared/api";
+import type { ChatMessage, Conversation, ConversationSummary, DecisionRecordUse, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, SourceRef, StreamEvent, Thread } from "../shared/api";
 import * as api from "./api";
+import { CHECKLIST_SYSTEM, checklistMessage, parseChecklist } from "./deliver";
 import { answerOptions, copyText, fallbackPrompts, parseRewrite, REWRITE_SYSTEM, rewriteMessage } from "./text";
 import * as tree from "./tree";
 
@@ -68,6 +69,12 @@ export type HandoffState =
   | { kind: "sent"; conversationId: string; pick: tree.HandoffPick; sent: HandoffResult }
   | { kind: "failed"; conversationId: string; pick: tree.HandoffPick; target: HandoffTarget; reason: string };
 const HANDOFF_IDLE: HandoffState = { kind: "idle" };
+// Checklist combine: the request that splits the collected material into points.
+// idle:      no split runs (the points, if any, are in the conversation).
+// splitting: the request runs for this conversation.
+// failed:    it did not work; the reason is shown with the Split button to try again.
+export type ChecklistRun = { kind: "idle" } | { kind: "splitting"; conversationId: string } | { kind: "failed"; conversationId: string; reason: string };
+const CHECKLIST_IDLE: ChecklistRun = { kind: "idle" };
 // "hidden" keeps the last text so the toast can fade out with it.
 export type ToastState = { kind: "hidden"; text: string } | { kind: "shown"; text: string };
 
@@ -115,6 +122,7 @@ type State = {
   toast: ToastState;
   handoff: HandoffState;
   handoffDirectory: string; // the project folder last typed in the send dialog (also kept in localStorage)
+  checklistRun: ChecklistRun;
 };
 
 // ---------- preferences in localStorage ----------
@@ -203,6 +211,7 @@ export const useStore = create<State>(() => ({
   toast: { kind: "hidden", text: "" },
   handoff: HANDOFF_IDLE,
   handoffDirectory: readPref(PREF_HANDOFF_DIRECTORY) ?? "",
+  checklistRun: CHECKLIST_IDLE,
 }));
 
 const get = useStore.getState;
@@ -404,8 +413,9 @@ type StreamTarget =
   | { kind: "turn"; conversationId: string; turnId: string }
   | { kind: "output"; conversationId: string }
   | { kind: "title"; conversationId: string; threadId: string }
-  | { kind: "rewrite"; conversationId: string; threadId: string };
-type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" }>;
+  | { kind: "rewrite"; conversationId: string; threadId: string }
+  | { kind: "checklist"; conversationId: string };
+type ShownTarget = Exclude<StreamTarget, { kind: "title" } | { kind: "rewrite" } | { kind: "checklist" }>;
 type StreamEnd =
   | { kind: "complete" }
   | { kind: "truncated" }
@@ -413,7 +423,7 @@ type StreamEnd =
   | { kind: "stopped" }
   | { kind: "interrupted" }; // the stream ended without a final event
 
-// Key: the turn id, "output:<conversation id>", "title:<thread id>", or "rewrite:<thread id>".
+// Key: the turn id, "output:<conversation id>", "title:<thread id>", "rewrite:<thread id>", or "checklist:<conversation id>".
 const streams = new Map<string, { target: StreamTarget; controller: AbortController }>();
 const pendingText = new Map<string, { target: ShownTarget; text: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -428,6 +438,8 @@ function streamKey(target: StreamTarget): string {
       return `title:${target.threadId}`;
     case "rewrite":
       return `rewrite:${target.threadId}`;
+    case "checklist":
+      return `checklist:${target.conversationId}`;
   }
 }
 
@@ -1356,23 +1368,24 @@ const COMBINE_SYSTEM = [
   "Merge the pieces into a single coherent document in markdown, in the order given unless the user's instruction says otherwise.",
   "Remove repetition and connect the pieces with short transitions where needed.",
   "Do not invent facts, examples, or content that is not in the pieces. If the pieces disagree, say so plainly.",
+  "Write the document as parts: a short opening, then one section per topic. End every part with a line of its own of the form <!-- sources: 1, 3 --> that lists the numbers of the pieces the part draws on.",
   "Answer with the document only, without remarks about the task.",
 ].join(" ");
 
-function combineMessage(conv: Conversation): string {
+// What Combine sends, and which branches each numbered piece came from. With a checklist that has
+// ticked points and still matches the collection, the pieces are those points; otherwise the clips.
+export function combineRequest(conv: Conversation): { system: string; message: string; refs: SourceRef[]; from: "clips" | "points" } {
+  const checklist = tree.checklistOf(conv);
+  const usePoints = checklist !== null && !tree.checklistOutdated(conv, checklist) && checklist.points.some((p) => p.ticked);
+  const pieces = usePoints ? tree.pointPieces(conv, checklist) : tree.clipPieces(conv);
   const firstPrompt = tree.rootThread(conv).turns[0]?.prompt ?? "";
-  const pieces = conv.clips.map((clip, i) => {
-    const thread = tree.findThread(conv, clip.threadId);
-    const label = thread ? tree.threadTitle(thread) : "Unknown branch";
-    const kind = clip.kind === "answer" ? "whole answer" : "excerpt";
-    return `### Piece ${i + 1} (${kind}, from the branch "${label}")\n\n${tree.clipText(conv, clip).trim()}`;
-  });
   const instruction = conv.output.instruction.trim();
-  return [
+  const message = [
     `The conversation started with this prompt:\n\n${firstPrompt}`,
-    `The selected pieces, in order:\n\n${pieces.join("\n\n")}`,
+    `The selected pieces, in order:\n\n${tree.piecesBody(pieces)}`,
     instruction ? `How to combine them: ${instruction}` : "No extra instruction was given.",
   ].join("\n\n---\n\n");
+  return { system: COMBINE_SYSTEM, message, refs: tree.pieceRefs(pieces), from: usePoints ? "points" : "clips" };
 }
 
 export async function combine() {
@@ -1380,15 +1393,16 @@ export async function combine() {
   if (!open || open.clips.length === 0) return;
   const conversationId = open.id;
   let model = chosenModel();
-  writeConversation(conversationId, () => tree.startOutput(open, model));
+  writeConversation(conversationId, () => tree.startOutputFrom(open, model, combineRequest(open).refs));
   if (get().health.kind === "loading") {
     // Started before any model was chosen: the run waits for health and takes the chosen model.
     model = await chosenModelWhenReady();
-    writeConversation(conversationId, (c) => (c.output.status === "waiting" ? tree.startOutput(c, model) : c));
+    writeConversation(conversationId, (c) => (c.output.status === "waiting" ? tree.startOutputFrom(c, model, combineRequest(c).refs) : c));
   }
   const conv = get().conversations[conversationId];
   if (!conv || conv.output.status !== "waiting") return;
-  const request = { system: COMBINE_SYSTEM, messages: [{ role: "user" as const, content: combineMessage(conv) }], model };
+  const { system, message } = combineRequest(conv);
+  const request = { system, messages: [{ role: "user" as const, content: message }], model };
   const target: ShownTarget = { kind: "output", conversationId };
   void runStream(target, request, (text) => queueText(target, text), (end) => {
     writeConversation(
@@ -1451,7 +1465,7 @@ export function leavingLosesWork(): boolean {
 export function startSelecting(includeOutput: boolean) {
   const openId = get().openId;
   if (openId === null) return;
-  set({ handoff: { kind: "selecting", conversationId: openId, pick: { threadIds: [], includeOutput, instruction: "" } } });
+  set({ handoff: { kind: "selecting", conversationId: openId, pick: { threadIds: [], includeOutput, instruction: "", constraints: "" } } });
 }
 
 // Any state -> idle: leaves select mode and closes the dialog.
@@ -1497,6 +1511,10 @@ export function setIncludeOutput(includeOutput: boolean) {
 
 export function setHandoffInstruction(instruction: string) {
   changePick((pick) => ({ ...pick, instruction }));
+}
+
+export function setHandoffConstraints(constraints: string) {
+  changePick((pick) => ({ ...pick, constraints }));
 }
 
 export function setHandoffDirectory(directory: string) {
@@ -1557,4 +1575,86 @@ export async function sendHandoff(target: HandoffTarget, options: { addToGitigno
   // The person may have closed the dialog or left the conversation meanwhile.
   const now = get().handoff;
   if (now.kind === "sending" && now.conversationId === conversationId) set({ handoff: next });
+}
+
+// ---------- decide and deliver ----------
+
+// Branch states, set from the card or the thread header.
+export function chooseBranch(threadId: string, reason?: string) {
+  writeOpen((c) => tree.chooseBranch(c, threadId, reason));
+}
+
+export function rejectBranch(threadId: string, reason?: string) {
+  writeOpen((c) => tree.rejectBranch(c, threadId, reason));
+}
+
+export function reopenBranch(threadId: string) {
+  writeOpen((c) => tree.reopenBranch(c, threadId));
+}
+
+export function setDecisionReason(threadId: string, reason: string) {
+  writeOpen((c) => tree.setDecisionReason(c, threadId, reason));
+}
+
+export function setDecisionRecordUse(use: DecisionRecordUse) {
+  writeOpen((c) => tree.setDecisionRecordUse(c, use));
+}
+
+// What the split into points sends (shown before it runs), and the numbered pieces it is about.
+export function checklistRequest(conv: Conversation): { system: string; message: string; pieces: tree.Piece[] } {
+  const pieces = tree.clipPieces(conv);
+  return { system: CHECKLIST_SYSTEM, message: checklistMessage(conv, pieces), pieces };
+}
+
+export function selectChecklistRun(s: State): ChecklistRun {
+  const run = s.checklistRun;
+  return run.kind !== "idle" && run.conversationId === s.openId ? run : CHECKLIST_IDLE;
+}
+
+// idle | failed -> splitting -> idle (the points are stored in the conversation) | failed.
+// The reply is collected silently, like the Ask each rewrite, and parsed as a whole.
+export async function splitIntoPoints() {
+  const open = openConversationNow();
+  if (!open || open.clips.length === 0 || selectChecklistRun(get()).kind === "splitting") return;
+  const conversationId = open.id;
+  set({ checklistRun: { kind: "splitting", conversationId } });
+  const model = get().health.kind === "loading" ? await chosenModelWhenReady() : chosenModel();
+  const conv = get().conversations[conversationId] ?? open;
+  const { system, message, pieces } = checklistRequest(conv);
+  let reply = "";
+  const target: StreamTarget = { kind: "checklist", conversationId };
+  void runStream(target, { system, messages: [{ role: "user", content: message }], model }, (text) => (reply += text), (end) => {
+    const run = get().checklistRun;
+    if (run.kind !== "splitting" || run.conversationId !== conversationId) return;
+    if (end.kind === "stopped") {
+      set({ checklistRun: CHECKLIST_IDLE });
+      return;
+    }
+    const points = end.kind === "complete" || end.kind === "truncated" ? parseChecklist(reply, pieces.length) : null;
+    if (points === null) {
+      const reason = end.kind === "failed" ? end.reason : end.kind === "interrupted" ? "The answer stopped early." : "The model's answer was not a list of points.";
+      set({ checklistRun: { kind: "failed", conversationId, reason } });
+      return;
+    }
+    writeConversation(conversationId, (c) => tree.setChecklist(c, tree.pieceRefs(pieces), points, model), "now");
+    set({ checklistRun: CHECKLIST_IDLE });
+  });
+}
+
+export function stopSplit() {
+  const id = get().openId;
+  if (id !== null) streams.get(`checklist:${id}`)?.controller.abort();
+}
+
+export function togglePoint(pointId: string) {
+  writeOpen((c) => tree.togglePoint(c, pointId));
+}
+
+export function tickPoints(topic: string | null, ticked: boolean) {
+  writeOpen((c) => tree.tickPoints(c, topic, ticked));
+}
+
+export function discardChecklist() {
+  writeOpen((c) => tree.discardChecklist(c));
+  set({ checklistRun: CHECKLIST_IDLE });
 }

@@ -1,11 +1,25 @@
-import { Copy, Download, Paperclip, Square, SquareTerminal, TextSelect } from "lucide-react";
+import { Copy, Download, ListChecks, Paperclip, Printer, Square, SquareTerminal, TextSelect } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { Conversation, FinalOutput } from "../../shared/api";
-import { combine, copyWithToast, selectOpenConversation, setCompactView, setOutputInstruction, startSelecting, stopCombine, useStore } from "../store";
+import {
+  combine,
+  combineRequest,
+  copyWithToast,
+  discardChecklist,
+  selectChecklistRun,
+  selectOpenConversation,
+  setCompactView,
+  setOutputInstruction,
+  splitIntoPoints,
+  startSelecting,
+  stopCombine,
+  useStore,
+} from "../store";
+import { ChangedNote, ChecklistPanel, DecisionRecordSection, DocumentBody, documentForExport, ExportSection, plannedCalls, printDocument, SendPreview } from "./Deliver";
 import { useLayout } from "./layout";
 import { downloadText, modelName, plural } from "../text";
 import * as tree from "../tree";
-import { Markdown, useStreamText } from "./Markdown";
+import { useStreamText } from "./Markdown";
 import { ClipList } from "./panel/ClipList";
 import { ModelPicker } from "./ModelPicker";
 import { Button, ICON, IconButton, Label, LabelSm, LiveDot, Skeleton } from "./ui";
@@ -39,15 +53,25 @@ export function OutputPanel() {
               <ClipList conv={conv} />
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button size="sm" icon={Copy} data-testid="copy-clips" onClick={() => copyWithToast(tree.clipsAsMarkdown(conv))}>
+              <Button
+                size="sm"
+                icon={Copy}
+                data-testid="copy-clips"
+                onClick={() => {
+                  const record = tree.includedDecisionRecord(conv);
+                  copyWithToast(record !== "" ? `${tree.clipsAsMarkdown(conv)}\n\n${record}` : tree.clipsAsMarkdown(conv));
+                }}
+              >
                 Copy clips
               </Button>
               <SendToAgentButton />
             </div>
-            <Combine output={conv.output} />
+            <Combine conv={conv} />
           </>
         )}
         {conv.output.status !== "empty" && <CombinedDocument conv={conv} />}
+        <DecisionRecordSection conv={conv} />
+        {!tree.isBlank(conv) && <ExportSection conv={conv} />}
       </div>
     </div>
   );
@@ -87,9 +111,16 @@ function EmptyOutput() {
   );
 }
 
-function Combine({ output }: { output: FinalOutput }) {
+function Combine({ conv }: { conv: Conversation }) {
+  const output = conv.output;
   const ref = useRef<HTMLTextAreaElement>(null);
   const running = tree.outputInFlight(output);
+  const run = useStore(selectChecklistRun);
+  const splitting = run.kind === "splitting";
+  const request = combineRequest(conv);
+  const checklist = tree.checklistOf(conv);
+  const usable = checklist !== null && !tree.checklistOutdated(conv, checklist);
+  const ticked = usable ? checklist.points.filter((p) => p.ticked).length : 0;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -113,18 +144,51 @@ function Combine({ output }: { output: FinalOutput }) {
           className="block min-h-[46px] w-full resize-none bg-transparent px-3 py-3 text-[15px] leading-[1.5] text-fg outline-none placeholder:text-muted"
         />
       </div>
-      <div className="@container mt-3 flex items-center justify-end gap-3">
+      <ChecklistPanel conv={conv} />
+      <div className="@container mt-3 flex flex-wrap items-center justify-end gap-2">
+        {checklist === null ? (
+          <Button
+            icon={ListChecks}
+            data-testid="checklist-split"
+            tip="Asks the model to split the collection into points by topic, so you tick which go in"
+            disabledReason={splitting ? "Splitting now" : running ? "Wait for the document to finish" : null}
+            onClick={() => void splitIntoPoints()}
+            className="mr-auto"
+          >
+            Pick points first
+          </Button>
+        ) : (
+          <span className="mr-auto flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" data-testid="checklist-discard" onClick={discardChecklist}>
+              Discard points
+            </Button>
+            <Button
+              size="sm"
+              data-testid="checklist-again"
+              disabledReason={splitting ? "Splitting now" : running ? "Wait for the document to finish" : null}
+              onClick={() => void splitIntoPoints()}
+            >
+              Split again
+            </Button>
+          </span>
+        )}
         <ModelPicker className="max-w-[min(100%,40cqw)]" />
         {running ? (
           <Button icon={Square} data-testid="combine-stop" onClick={stopCombine}>
             Stop
           </Button>
         ) : (
-          <Button variant="primary" data-testid="combine-run" onClick={() => void combine()}>
-            Combine into one document
+          <Button
+            variant="primary"
+            data-testid="combine-run"
+            disabledReason={splitting ? "Wait for the split to finish" : usable && ticked === 0 ? "Tick at least one point" : null}
+            onClick={() => void combine()}
+          >
+            {usable ? `Combine ${plural(ticked, "point")}` : "Combine into one document"}
           </Button>
         )}
       </div>
+      <SendPreview calls={plannedCalls(conv, request)} />
     </section>
   );
 }
@@ -198,16 +262,26 @@ function CombinedDocument({ conv }: { conv: Conversation }) {
             label="Copy as markdown"
             data-testid="output-copy"
             disabledReason={hasText ? null : "Nothing to copy yet"}
-            onClick={() => copyWithToast(output.text)}
+            onClick={() => copyWithToast(documentForExport(conv))}
           />
           <IconButton
             icon={Download}
             label="Download as .md"
             data-testid="output-download"
             disabledReason={hasText ? null : "Nothing to download yet"}
-            onClick={() => downloadText(`${fileName(conv)}.md`, output.text)}
+            onClick={() => downloadText(`${fileName(conv)}.md`, documentForExport(conv))}
+          />
+          <IconButton
+            icon={Printer}
+            label="Print or save as PDF"
+            data-testid="output-print"
+            disabledReason={hasText && !tree.outputInFlight(output) ? null : "Nothing to print yet"}
+            onClick={() => printDocument(conv)}
           />
         </span>
+      </div>
+      <div className="@container">
+        <ChangedNote conv={conv} />
       </div>
       <div data-testid="output-document" className={`ticks mt-3 rounded-cell border p-5 ${failed ? "border-fail" : "border-line"}`}>
         {output.status === "waiting" && (
@@ -223,7 +297,7 @@ function CombinedDocument({ conv }: { conv: Conversation }) {
             <p className="mt-1 text-[13px] leading-[1.5] text-muted">Press Combine into one document to try again.</p>
           </div>
         )}
-        {hasText && !failed && <Markdown text={text} />}
+        {hasText && !failed && <DocumentBody conv={conv} text={text} live={tree.outputInFlight(output)} />}
         {output.status === "stopped" && !hasText && <p className="text-[13.5px] leading-[1.5] text-muted">Stopped before any text arrived.</p>}
         {output.status === "truncated" && (
           <p className="mt-4 border-t border-line-soft pt-3 text-[13px] leading-[1.5] text-muted">

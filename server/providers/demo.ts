@@ -3,16 +3,18 @@
 // matches it, and otherwise streams a short sample answer that has options, so every feature can be tried.
 
 import type { Conversation } from "../../shared/api";
-import { SAMPLE } from "../demo/sample";
+import { SAMPLE, type RecordedPoint } from "../demo/sample";
 import type { AnswerEnd, OnText, Provider, ProviderRequest } from "./common";
 
-// These two must match the start of COMBINE_SYSTEM in src/store.ts and REWRITE_SYSTEM in src/text.ts,
-// and the messages parsed below must match combineMessage in src/store.ts and rewriteMessage in src/text.ts.
+// These must match the start of COMBINE_SYSTEM in src/store.ts, CHECKLIST_SYSTEM in src/deliver.ts and
+// REWRITE_SYSTEM in src/text.ts, and the messages parsed below must match combineRequest in
+// src/store.ts, checklistMessage in src/deliver.ts (both use piecesBody in src/tree.ts) and
+// rewriteMessage in src/text.ts.
 const COMBINE_START = "You combine pieces";
+const CHECKLIST_START = "You split pieces";
 const PIECES_HEADER = "The selected pieces, in order:\n\n";
-const PIECE_HEADING = /^### Piece \d+ \((?:whole answer|excerpt), from the branch "(.*)"\)\n\n/gm;
-const INSTRUCTION_HEADER = "\n\n---\n\nHow to combine them: ";
-const NO_INSTRUCTION = "\n\n---\n\nNo extra instruction was given.";
+const PIECE_HEADING = /^### Piece \d+ \((?:whole answer|excerpt|point), from the branch "(.*)"\)\n\n/gm;
+const PIECES_END = "\n\n---\n\n";
 const REWRITE_START = "You rewrite one follow-up question";
 const OPTIONS_HEADER = "The options, in order:\n";
 const QUESTION_HEADER = "\n\n---\n\nThe follow-up question:\n";
@@ -46,9 +48,13 @@ type Replay = {
   document: string;
   // Every recorded answer with all whitespace removed, to recognise collected pieces.
   answersSquashed: string[];
+  // The text of each of the sample's collected clips (whitespace removed), in clip order: the
+  // numbers in the recorded document's source markers and in the recorded points refer to these.
+  clipsSquashed: string[];
+  points: RecordedPoint[];
 };
 
-function replayFrom(conversation: Conversation, askEachQuestion: string | null): Replay {
+function replayFrom(conversation: Conversation, askEachQuestion: string | null, points: RecordedPoint[]): Replay {
   const answersByPrompt = new Map<string, string>();
   for (const thread of conversation.threads) {
     for (const turn of thread.turns) answersByPrompt.set(normal(turn.prompt), turn.answer);
@@ -58,16 +64,18 @@ function replayFrom(conversation: Conversation, askEachQuestion: string | null):
     .filter((t) => t.parent?.turnId === firstTurnId && t.turns.length > 0)
     .map((t) => ({ title: t.title, prompt: t.turns[0]!.prompt, answer: t.turns[0]!.answer }));
   const answersSquashed = conversation.threads.flatMap((t) => t.turns.map((turn) => squash(turn.answer)));
-  return { answersByPrompt, options, askEachQuestion, document: conversation.output.text, answersSquashed };
+  const answerOf = (turnId: string) => conversation.threads.flatMap((t) => t.turns).find((turn) => turn.id === turnId)?.answer ?? "";
+  const clipsSquashed = conversation.clips.map((c) => squash(c.kind === "excerpt" ? c.text : answerOf(c.turnId)));
+  return { answersByPrompt, options, askEachQuestion, document: conversation.output.text, answersSquashed, clipsSquashed, points };
 }
 
-const REPLAY: Replay | null = SAMPLE ? replayFrom(SAMPLE.conversation, SAMPLE.askEachQuestion) : null;
+const REPLAY: Replay | null = SAMPLE ? replayFrom(SAMPLE.conversation, SAMPLE.askEachQuestion, SAMPLE.checklist) : null;
 
 // The collected pieces of a Combine request, in order, each with the title of its branch.
 function piecesOf(message: string): { branch: string; text: string }[] {
   const start = message.indexOf(PIECES_HEADER) + PIECES_HEADER.length;
-  const end = message.endsWith(NO_INSTRUCTION) ? message.length - NO_INSTRUCTION.length : message.lastIndexOf(INSTRUCTION_HEADER);
-  const body = message.slice(start, end);
+  const end = message.lastIndexOf(PIECES_END);
+  const body = message.slice(start, end > start ? end : message.length);
   const headings = [...body.matchAll(PIECE_HEADING)];
   return headings.map((heading, i) => ({
     branch: heading[1]!,
@@ -75,18 +83,57 @@ function piecesOf(message: string): { branch: string; text: string }[] {
   }));
 }
 
-// The sample's recorded document when every collected piece comes from the sample's answers,
-// otherwise a document that joins the collected pieces in order.
+// For each of the sample's clips (numbered from 1), the number of the request's piece with the same
+// text, so recorded source numbers can be written as the request's numbers. Missing: not collected.
+function sampleNumbers(pieces: { text: string }[]): Map<number, number> {
+  const map = new Map<number, number>();
+  if (REPLAY === null) return map;
+  REPLAY.clipsSquashed.forEach((clip, i) => {
+    const at = pieces.findIndex((p) => squash(p.text) === clip);
+    if (at >= 0) map.set(i + 1, at + 1);
+  });
+  return map;
+}
+
+// Rewrites the source markers of a recorded text from the sample's clip numbers to the request's.
+function renumberMarkers(text: string, numbers: Map<number, number>): string {
+  return text.replace(/<!--\s*sources:\s*([^>]*?)\s*-->/g, (_all, list: string) => {
+    const mapped = [...list.matchAll(/\d+/g)].map((m) => numbers.get(Number(m[0]))).filter((n): n is number => n !== undefined);
+    return mapped.length > 0 ? `<!-- sources: ${[...new Set(mapped)].sort((a, b) => a - b).join(", ")} -->` : "";
+  });
+}
+
+// The sample's recorded document when every collected piece comes from the sample's answers (its
+// source markers renumbered to the request's pieces), otherwise a document that joins the collected
+// pieces in order, each part ending with its source marker like a real one.
 function combineReply(message: string): string {
   const pieces = piecesOf(message);
   const fromSample = REPLAY !== null && pieces.length > 0
     && pieces.every((piece) => REPLAY.answersSquashed.some((answer) => answer.includes(squash(piece.text))));
-  if (fromSample) return REPLAY.document;
+  if (fromSample) return renumberMarkers(REPLAY.document, sampleNumbers(pieces));
   return [
-    "# Combined document",
-    "Demo mode does not call a model, so this document joins the collected items in order. With an API key, the model merges them into one document.",
-    ...pieces.map((piece, i) => `## ${i + 1}. ${piece.branch}\n\n${piece.text}`),
+    "# Combined document\n\nDemo mode does not call a model, so this document joins the collected items in order. With an API key, the model merges them into one document.",
+    ...pieces.map((piece, i) => `## ${i + 1}. ${piece.branch}\n\n${piece.text}\n\n<!-- sources: ${i + 1} -->`),
   ].join("\n\n");
+}
+
+// The split into points: the recorded points when every piece is one of the sample's clips (their
+// piece numbers renumbered to the request's), otherwise the paragraphs of each piece as points,
+// with the piece's branch as the topic.
+function checklistReply(message: string): string {
+  const pieces = piecesOf(message);
+  const numbers = sampleNumbers(pieces);
+  if (REPLAY !== null && REPLAY.points.length > 0 && pieces.length > 0 && numbers.size === pieces.length) {
+    return JSON.stringify(REPLAY.points.map((p) => ({ topic: p.topic, point: p.point, pieces: p.pieces.map((n) => numbers.get(n)).filter((n) => n !== undefined) })));
+  }
+  const points = pieces.flatMap((piece, i) =>
+    piece.text
+      .split(/\n{2,}/)
+      .filter((para) => para.trim() !== "" && !para.trim().startsWith("```") && !/^#{1,6}\s/.test(para.trim()))
+      .slice(0, 4)
+      .map((para) => ({ topic: piece.branch, point: para.replace(/\s+/g, " ").trim().slice(0, 280), pieces: [i + 1] })),
+  );
+  return JSON.stringify(points);
 }
 
 // The Ask each rewrite: one prompt per option, as a JSON array.
@@ -118,11 +165,12 @@ function chatReply(prompt: string): string {
   return option?.answer ?? GENERIC_ANSWER;
 }
 
-// First match wins: Combine, then the Ask each rewrite, then a recorded prompt, then an option title,
+// First match wins: Combine, then the split into points, then the Ask each rewrite, then a recorded prompt, then an option title,
 // then the sample answer.
 function replyFor(request: ProviderRequest): string {
   const prompt = request.messages.at(-1)?.content ?? "";
   if (request.system?.startsWith(COMBINE_START)) return combineReply(prompt);
+  if (request.system?.startsWith(CHECKLIST_START)) return checklistReply(prompt);
   if (request.system?.startsWith(REWRITE_START)) return rewriteReply(prompt);
   return chatReply(prompt);
 }

@@ -204,7 +204,9 @@ Width 380. Background `bg`. Border 1px `line`. Radius 6. No shadow.
 - **Selected card**: border 1.5px fg and corner ticks. Do not change the card's size when selected (compensate the border so nothing shifts).
 - **Cards on the path to the root** (ancestors of the selected card): border 1px fg.
 - **Hover on a card that is not selected**: border `faint`.
-- Cards never get dimmed.
+- Cards never get dimmed, with one exception: a rejected branch fades to 45% (face and overview), and is at full strength on hover and while selected. It is never hidden.
+- **Branch state**: after the title, a chosen card shows a 12px check and `CHOSEN` (small label, fg); a rejected card a 12px cross and `REJECTED` (small label, muted). The tooltip holds the reason. In the overview look the check or cross sits in the label row.
+  A ghost flag button before the fold chevron opens the state menu (Mark as chosen, Mark as rejected, Reopen); it shows on card hover, while its menu is open, and always on touch screens.
 
 ### Placement
 
@@ -318,7 +320,14 @@ The header is always visible.
    - Drag to reorder with `@dnd-kit/sortable`: the dragged cell gets a 1px fg border and background bg, the others move smoothly.
 3. A secondary button "Copy clips" under the list.
 4. **Combine**: label `COMBINE`, a textarea box like the composer with the placeholder "Optional: how should these be combined?", and a primary button "Combine into one document". While it runs the button becomes a secondary Stop.
-5. **Combined document**: a box with corner ticks, padding 20px, the markdown rendered as reading body. Above the box a label row: `COMBINED DOCUMENT` and the status (`WRITING` with the accent dot, `STOPPED`, `FAILED` in fail color), and on the right ghost buttons Copy and Download.
+   Left of the model picker: the secondary button `Pick points first` (with points: ghost `Discard points` and small secondary `Split again`); the primary button says `Combine 7 points` while ticked points are used.
+   Under the row, a text button `Show what will be sent` with the rough token count; open, it lists each call (`COMBINE`, `SPLIT INTO POINTS`) with its size and the exact system prompt and message in mono 12px on surface, at most 200px with its own scroll.
+   **Points**: label `POINTS` with `7 OF 9 TICKED` and `Tick all`, then bordered groups, one per topic: the topic in 13.5px weight 500 with `Tick topic` / `Untick topic`, then one labelled check box per point (the box on the first line), the point in 13.5px and `FROM 1, 2` as a small label. While splitting: a line box with the accent dot, `SPLITTING INTO POINTS`, Stop and skeleton lines. A failed split: a fail-bordered box with the reason.
+5. **Combined document**: a box with corner ticks, padding 20px, the markdown rendered as reading body. Above the box a label row: `COMBINED DOCUMENT` and the status (`WRITING` with the accent dot, `STOPPED`, `FAILED` in fail color), and on the right ghost buttons Copy, Download and Print or save as PDF.
+   Each part ends with a `line-soft` hairline and a row: `FROM` and one 30px text button per source branch (path number as a mono small label, the title in 13px, truncated); a click selects the card and brings it into view. A part whose source changed shows a 6px fail dot and `MAY BE OUT OF DATE` in the fail color.
+   Above the box, when a source changed: a surface box with one sentence naming the branches and how many parts may be out of date, and a small secondary `Combine again`.
+6. **Decision record** (once a branch is chosen or rejected): label `DECISION RECORD` with `1 CHOSEN · 1 REJECTED · 2 OPEN QUESTIONS`, the record as markdown in a line box (accent border and an `IN OUTPUT` tag when added), then the labelled check box `Add to the output` and a small secondary `Copy record`.
+7. **Export the tree**: label, one muted line, small secondary buttons `Tree as Markdown` and `Tree as JSON Canvas`.
 
 ### Send to a coding agent
 
@@ -326,7 +335,7 @@ The header is always visible.
 - **Select bar**: a full-width strip under the top bar, laid out like the conflict bar (one row when the column is at least 760px wide, otherwise the buttons on a row below), background bg, bottom hairline in accent, a 6px accent dot, `N cards selected` in UI text, the output switch, and on the right Clear (ghost), Cancel (secondary) and `Send to coding agent` (primary, disabled with the reason while nothing is picked).
 - **Cards in select mode**: a 16px check box before the path number (also in the overview look). A picked card has an accent line and an accent-soft header, like a clipped turn, because it goes into what is sent. The turn count is hidden and, on a card with visible branches, a ghost `Select branch` button takes its place.
 - **Check box**: 16px, radius 4, 1px line border; on: accent fill with a 12px check in fg. A labelled check box is one button: the box and a 13px sentence-case label, 30px tall, surface on hover.
-- **Dialog**: the confirm dialog's box, 640px wide, aligned near the top so switching agents never moves it. Instruction box (like the Combine box), `PREVIEW` label with the size as a mono label (`3,834 CHARACTERS · ABOUT 959 TOKENS`), the document in mono 12px on surface, at most 200px with its own scroll, the output switch, then `AGENT` and a three-way switch (opencode, Claude Code, Other agent) styled like the compact Tree / Thread switch, with the target's folder field and buttons under it. `Back to selection` closes it.
+- **Dialog**: the confirm dialog's box, 640px wide, aligned near the top so switching agents never moves it. `TASK` box (like the Combine box), `CONSTRAINTS` box (one row, grows), `PREVIEW` label with the size as a mono label (`3,834 CHARACTERS · ABOUT 959 TOKENS`), the document in mono 12px on surface, at most 200px with its own scroll, the output switch, then `AGENT` and a three-way switch (opencode, Claude Code, Other agent) styled like the compact Tree / Thread switch, with the target's folder field and buttons under it. `Back to selection` closes it.
 - **Sent**: a pass dot with a mono label (`SENT AS CONTEXT`, `AGENT STARTED`, `FILE WRITTEN`), a title, a line that says what happened, label and value rows on hairlines, and the command in a dark code box with a Copy button. **Failed**: a box with a fail border, `FAILED` and the reason.
 - **Not configured**: on the opencode tab, a surface box with `NOT CONFIGURED` and one line on how to set it up.
 
@@ -391,7 +400,8 @@ The look stays the same (light, hairlines, one accent). What changes is that the
 
 - Row 1: for a branch, the generation picker (see section 7); for the root, its path label.
 - Row 2: the title (click to rename) and, at the right, one `...` menu button. The menu (Radix dropdown, same styling as the model picker menu) lists: Rename, Collapse card, Hide branches, Merge into parent, Delete branch. Each item has a second line in `muted` 12.5px that explains it in one plain sentence. Items that cannot be used are shown disabled with the reason as that second line.
-- For a branch (not the root): under the title, one small secondary button `Another branch from the same message`. It creates an empty sibling branch from the same turn and focuses its composer.
+- For a branch (not the root): under the title, one row with the small secondary button `Another branch from the same message` (it creates an empty sibling branch from the same turn and focuses its composer) and, for a branch with messages, at the right the state switch `Open`, `Chosen`, `Rejected` (styled like the compact Tree / Thread switch, 26px segments). The row wraps when narrow.
+  While chosen or rejected, a one-line reason box (32px, line border, fg when focused) sits under that row with the placeholder "Why chosen? Optional, one line" or "Why rejected? ...".
 - The old row of four buttons is removed.
 
 ### Reading

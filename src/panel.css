@@ -337,3 +337,11 @@
   animation: rise-in 150ms var(--ease-out-expo);
 }
 }
+
+/* A check row whose label wraps over several lines (a checklist point): the box sits on the first line. */
+.check-row.check-row-top {
+  align-items: flex-start;
+}
+.check-row-top .check-mark {
+  margin-top: 3px;
+}

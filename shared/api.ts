@@ -51,6 +51,7 @@ export type Thread = {
   branchesView: BranchesView;
   turns: Turn[];
   createdAt: number;
+  decision?: BranchDecision; // missing means { kind: "open" }; see "Decide and deliver" below
 };
 
 // A clip is something the user picked for the final output.
@@ -71,6 +72,8 @@ export type FinalOutput = {
   instruction: string; // the user's optional note on how to combine the clips
   error: string | null;
   model: string | null; // id of the model that wrote the document (ModelInfo.id); null when saved before this existed
+  sources?: OutputSources; // missing for documents written before sources existed (no links are shown)
+  decisionRecord?: DecisionRecordUse; // missing means "left_out"
 };
 
 export type Conversation = {
@@ -82,7 +85,37 @@ export type Conversation = {
   threads: Thread[]; // threads[0] is the root thread
   clips: Clip[]; // array order is the order in the final output
   output: FinalOutput;
+  checklist?: Checklist | null; // missing or null: no points were split out
 };
+
+// ---------- Decide and deliver ----------
+
+// What the person decided about a branch. open: nothing decided yet (the default). chosen: this is
+// the way to go. rejected: this option is ruled out; the card fades on the canvas but stays.
+// `reason` is the person's optional one-line reason ("" when none was typed).
+export type BranchDecision = { kind: "open" } | { kind: "chosen"; reason: string } | { kind: "rejected"; reason: string };
+
+// A numbered item the model could cite in the combined document (a collected piece, or a ticked
+// point), and the branches (thread ids) it came from.
+export type SourceRef = { n: number; threadIds: string[] };
+
+// What a combined document was written from. The model ends every part of the document with a
+// marker `<!-- sources: 1, 3 -->` naming the numbers of the items it used; `refs` maps those numbers
+// to branches. `versions` holds a fingerprint of each source branch at the time of writing, so the
+// app can tell when a branch changed later (a new turn, an edit, a retry).
+export type OutputSources = { refs: SourceRef[]; versions: { threadId: string; version: string }[] };
+
+// Whether the decision record (built from the branch states, no model call) is added at the end of
+// the output: shown under the combined document and included in copies, downloads and hand-offs.
+export type DecisionRecordUse = "included" | "left_out";
+
+// One point split out of the collected material by the model (checklist combine).
+// `pieces` are the numbers of the collected pieces it came from (SourceRef.n in `refs`).
+export type ChecklistPoint = { id: string; topic: string; text: string; pieces: number[]; ticked: boolean };
+
+// The points of a checklist combine, with the clips they were split from (to tell when the
+// collection changed since) and the model that split them.
+export type Checklist = { clipIds: string[]; refs: SourceRef[]; points: ChecklistPoint[]; model: string | null };
 
 export type ConversationSummary = { id: string; title: string; updatedAt: number };
 
