@@ -78,18 +78,33 @@ export async function readConversation(id: string): Promise<string | null> {
   }
 }
 
-// Atomic write: a temp file in the same folder, then rename over the target.
+// Atomic write: a temp file in the same folder, then rename over the target. Also used for explorations.
+// On Windows a rename over a file fails with EPERM, EACCES or EBUSY while another program has the file
+// open for a moment (a read of the same file by this server, a virus scanner, a search indexer), so it
+// is tried again for up to about two seconds. Elsewhere the first try works.
+const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+export async function writeFileAtomic(target: string, text: string): Promise<void> {
+  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temp, text, "utf8");
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rename(temp, target);
+      return;
+    } catch (err) {
+      if (attempt < 20 && BUSY.has((err as NodeJS.ErrnoException).code ?? "")) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 10));
+        continue;
+      }
+      await rm(temp, { force: true });
+      throw err;
+    }
+  }
+}
+
 async function writeConversation(id: string, conversation: unknown): Promise<void> {
   await mkdir(CONVERSATIONS_DIR, { recursive: true });
-  const target = conversationPath(id);
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, JSON.stringify(conversation), "utf8");
-  try {
-    await rename(temp, target);
-  } catch (err) {
-    await rm(temp, { force: true });
-    throw err;
-  }
+  await writeFileAtomic(conversationPath(id), JSON.stringify(conversation));
 }
 
 // Saves and deletes for one id run one after another, so a version check and its write

@@ -23,10 +23,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentAnswerRequest, AgentSessionOrigin, AgentStreamEvent, AgentToolLine, ProjectAgent, ProjectAgentTarget, Usage, WorkSessionResult } from "../shared/api";
-import { OPENCODE_TARGET, projectFolder, shellQuote } from "./handoff";
+import { commandInFolder, OPENCODE_TARGET, projectFolder, shellQuote } from "./handoff";
 import { MODE, MODELS } from "./model";
 import { CLAUDE_CODE, failureMessage, runUsage, startClaude, textDelta, type ClaudeMessage, type ClaudeRun } from "./providers/claudecode";
-import { addStepUsage, call, readEvents, transcriptPrompt, type OpencodeEvent } from "./providers/opencode";
+import { addStepUsage, call, OPENCODE_URL, readEvents, transcriptPrompt, type OpencodeEvent } from "./providers/opencode";
 import { demoAgentAnswer } from "./demo/agent";
 
 // The read-only rules of every planning session. The last matching rule wins.
@@ -416,7 +416,7 @@ export async function startWorkSession(typedFolder: string, sessionId: string, u
     await prompt(forked, `${WORK_PREFACE}\n\n${text}`, signal);
     return {
       kind: "done",
-      result: { sessionId: forked, title, directory: folder.path, command: `opencode --server ${AGENT_TARGET.url} --session ${forked} ${shellQuote(folder.path)}`, agent: "opencode" },
+      result: { sessionId: forked, title, directory: folder.path, command: `opencode --server ${shellQuote(AGENT_TARGET.url ?? OPENCODE_URL)} --session ${shellQuote(forked)} ${shellQuote(folder.path)}`, agent: "opencode" },
     };
   } catch (err) {
     return { kind: "refused", status: 502, error: (err as Error).message };
@@ -611,7 +611,7 @@ async function startClaudeWorkSession(typedFolder: string, sessionId: string, uu
     if (end.kind === "failed") return { kind: "refused", status: 502, error: end.reason };
     if (end.result.is_error || !end.result.session_id) return { kind: "refused", status: 502, error: failureMessage(end.result, end.limited) };
     const forked = end.result.session_id;
-    return { kind: "done", result: { sessionId: forked, title, directory: folder.path, command: `cd ${shellQuote(folder.path)} && claude --resume ${forked}`, agent: "claude-code" } };
+    return { kind: "done", result: { sessionId: forked, title, directory: folder.path, command: commandInFolder(folder.path, `claude --resume ${shellQuote(forked)}`), agent: "claude-code" } };
   } catch (err) {
     return { kind: "refused", status: 502, error: (err as Error).message };
   }

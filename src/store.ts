@@ -275,6 +275,11 @@ export function selectHandoff(s: State): HandoffState {
 const NO_MODELS: ModelInfo[] = [];
 
 // The models the server offers (none until health has loaded).
+// An example project folder in the form of the server's system, for the folder boxes.
+export function selectFolderExample(s: State): string {
+  return (s.health.kind === "ready" ? s.health.health.folderExample : undefined) ?? "/home/you/my-project";
+}
+
 export function selectModels(s: State): ModelInfo[] {
   // `?? NO_MODELS`: a server from before model providers sends no list.
   return s.health.kind === "ready" ? (s.health.health.models ?? NO_MODELS) : NO_MODELS;

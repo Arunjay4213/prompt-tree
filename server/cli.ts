@@ -15,8 +15,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { findClaude, spawnClaude } from "./providers/claudecommand";
+import { checkClaudeCode } from "./providers/claudecode";
 import { ollamaModels } from "./providers/ollama";
+import { browserCommand, currentSystem, keyLines, shellOf } from "./shell";
 
 const DEFAULT_PORT = 8787;
 // When the default port is taken, the next ones are tried, then any free port.
@@ -95,37 +96,10 @@ async function chooseDemo(asked: boolean): Promise<DemoChoice> {
   if (asked || process.env.DEMO_MODE === "1") return "asked";
   if (PROVIDER_VARIABLES.some((name) => process.env[name])) return "live";
   if ((await ollamaModels()).length > 0) return "live";
-  const claude = await claudeLoggedIn();
-  if (claude === "logged_in") return "live";
-  if (claude !== "missing") console.log(`  Claude Code was found but cannot answer: ${claude}`);
+  const claude = await checkClaudeCode();
+  if (claude.kind === "ready") return "live";
+  if (claude.kind === "logged_out" || claude.kind === "failed") console.log(`  Claude Code was found but cannot answer: ${claude.reason}`);
   return "nothing_configured";
-}
-
-// Whether `claude auth status` says logged in (exit code 0): "logged_in", "missing", or the reason it
-// cannot answer. It reads no secret and makes no model call. claude is found as the provider finds it.
-function claudeLoggedIn(): Promise<string> {
-  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return Promise.resolve("missing");
-  const claude = findClaude();
-  if (claude.kind === "missing") return Promise.resolve("missing");
-  if (claude.kind === "unusable") return Promise.resolve(claude.reason);
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawnClaude(claude, ["auth", "status"], process.cwd(), process.env);
-    } catch (err) {
-      resolve((err as Error).message);
-      return;
-    }
-    child.stdout.resume();
-    child.stderr.resume();
-    child.stdin.end();
-    const timer = setTimeout(() => child.kill("SIGTERM"), 15000);
-    child.on("error", (err) => resolve(`${claude.path} could not be started (${err.message}).`));
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve(code === 0 ? "logged_in" : "it is not logged in. Run claude in a terminal and log in.");
-    });
-  });
 }
 
 // WSL runs Linux, but the browser is on the Windows side.
@@ -138,29 +112,19 @@ function isWsl(): boolean {
   }
 }
 
-// Opens the address in the default browser. Returns false when this machine has no way to do it
-// (a Linux server without a desktop), so the caller can say "open it yourself" instead.
+const SYSTEM = currentSystem(isWsl());
+
+// Opens the address in the default browser (the program comes from browserCommand in shell.ts).
+// Returns false when this machine has no way to do it (a Linux server without a desktop), so the
+// caller can say "open it yourself" instead.
 function openBrowser(url: string): boolean {
-  const command: [string, string[], string | undefined] | null =
-    process.platform === "win32" ? ["cmd.exe", ["/c", "start", "", url], undefined]
-    : process.platform === "darwin" ? ["open", [url], undefined]
-    // cmd.exe complains about a Linux working folder, so it runs from the Windows drive.
-    : isWsl() ? ["cmd.exe", ["/c", "start", "", url], existsSync("/mnt/c") ? "/mnt/c" : undefined]
-    : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? ["xdg-open", [url], undefined]
-    : null;
+  const windowsDir = SYSTEM === "windows" ? (process.env.SystemRoot ?? null) : SYSTEM === "wsl" && existsSync("/mnt/c/Windows") ? "/mnt/c/Windows" : null;
+  const command = browserCommand(url, SYSTEM, Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY), windowsDir);
   if (command === null) return false;
-  const [file, args, cwd] = command;
-  const child = spawn(file, args, { cwd, detached: true, stdio: "ignore", windowsHide: true });
+  const child = spawn(command.file, command.args, { cwd: command.cwd, detached: true, stdio: "ignore", windowsHide: true, shell: false });
   child.on("error", () => console.log(`Could not open a browser. Open ${url} yourself.`));
   child.unref();
   return true;
-}
-
-// The one line that turns on real models, in the syntax of the shell the person is most likely using.
-function keyLine(): string {
-  return process.platform === "win32"
-    ? '  PowerShell:  $env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app\n  cmd:         set "OPENAI_API_KEY=sk-..." && npx prompt-tree-app'
-    : "  OPENAI_API_KEY=sk-... npx prompt-tree-app";
 }
 
 async function main(): Promise<void> {
@@ -214,7 +178,7 @@ async function main(): Promise<void> {
         ? "  Demo mode: no API key, no running Ollama and no logged-in Claude Code were found, so answers are recorded samples and nothing is spent."
         : "  Demo mode: answers are recorded samples and nothing is spent.");
       console.log("  To use real models, stop with Ctrl+C and start again with a key:");
-      console.log(keyLine());
+      for (const line of keyLines(shellOf(SYSTEM))) console.log(`  ${line}`);
       break;
     case "no_key":
       console.log("  No model could be reached: check the provider settings in the environment (see --help).");
@@ -229,8 +193,12 @@ async function main(): Promise<void> {
     console.log("\n  prompt-tree stopped.");
     process.exit(0);
   };
+  // Ctrl+C is SIGINT on every system; SIGTERM is a stop request on Linux and macOS; on Windows,
+  // Ctrl+Break is SIGBREAK and closing the terminal window is SIGHUP.
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
+  if (SYSTEM === "windows") process.on("SIGBREAK", stop);
 }
 
 await main();

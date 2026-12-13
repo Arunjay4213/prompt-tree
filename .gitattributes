@@ -1,0 +1,5 @@
+# Every text file is checked out with LF line endings on every system, so the build, the recorded demo
+# conversations and the shell scripts are the same bytes on Windows as on Linux and macOS.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf

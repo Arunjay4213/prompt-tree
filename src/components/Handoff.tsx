@@ -11,6 +11,7 @@ import {
   closeComposer,
   openComposer,
   retryHandoff,
+  selectFolderExample,
   selectHandoff,
   selectOpenConversation,
   sendHandoff,
@@ -350,6 +351,7 @@ function fileBase(conv: Conversation): string {
 }
 
 function DirectoryField({ directory }: { directory: string }) {
+  const folderExample = useStore(selectFolderExample);
   return (
     <label className="mt-3 block">
       <span className="text-[13px] font-medium text-fg">Project folder</span>
@@ -357,7 +359,7 @@ function DirectoryField({ directory }: { directory: string }) {
         data-testid="handoff-directory"
         value={directory}
         onChange={(e) => setHandoffDirectory(e.target.value)}
-        placeholder="/home/you/my-project"
+        placeholder={folderExample}
         spellCheck={false}
         autoComplete="off"
         className="mt-1.5 block h-[38px] w-full rounded-cell border border-line bg-bg px-3 font-mono text-[13px] text-fg outline-none transition-colors placeholder:text-muted focus:border-fg"

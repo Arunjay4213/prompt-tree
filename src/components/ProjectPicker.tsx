@@ -9,6 +9,7 @@ import type { State } from "../store";
 import {
   closeProjectDialog,
   openProjectDialog,
+  selectFolderExample,
   selectModels,
   selectNextAgent,
   selectOpenConversation,
@@ -42,7 +43,8 @@ export function selectAnswererShown(s: State): boolean {
 }
 
 function folderName(directory: string): string {
-  return directory.replace(/\/+$/, "").split("/").pop() || directory;
+  // Both separators, because a Windows folder is written with backslashes.
+  return directory.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || directory;
 }
 
 // `labelled`: the tie button has its words next to the icon (the start box has room for them).
@@ -150,6 +152,7 @@ function TiedAnswerer({ className, labelled, directory }: { className: string; l
 
 function ProjectDialog() {
   const dialog = useStore(selectProjectDialog);
+  const folderExample = useStore(selectFolderExample);
   const project = useStore((s) => selectOpenConversation(s)?.project);
   // A string or null, so the selector returns the same value while nothing changed.
   const lockReason = useStore((s) => {
@@ -191,7 +194,7 @@ function ProjectDialog() {
                   value={directory}
                   readOnly={locked || checking}
                   onChange={(e) => setProjectDirectory(e.target.value)}
-                  placeholder="/home/you/my-project"
+                  placeholder={folderExample}
                   spellCheck={false}
                   autoComplete="off"
                   autoFocus

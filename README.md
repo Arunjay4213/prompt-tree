@@ -1,5 +1,9 @@
 # prompt-tree
 
+[![CI](https://github.com/Arunjay4213/prompt-tree/actions/workflows/ci.yml/badge.svg)](https://github.com/Arunjay4213/prompt-tree/actions/workflows/ci.yml)
+
+Works on macOS, Windows and Linux: every pull request is checked on all three (see "Development").
+
 prompt-tree is a local web app for talking to a language model in a tree of branches instead of one long chat.
 
 In a normal chat, every side question lands in the same thread, and the model reads all of it from then on.
@@ -52,7 +56,8 @@ prompt-tree shows no cost for them, because the figure Claude Code reports for a
 Plain answers leave nothing behind (`--no-session-persistence`); project conversations keep one Claude Code session per branch in `~/.claude/projects/<folder>/`, which is what lets a branch continue.
 Set `PROMPT_TREE_CLAUDE_CODE=off` to leave Claude Code out.
 The default model is `opus`, as Claude Code offers it; pick `sonnet` or `haiku` in the picker to spend less of your plan.
-It was checked on Linux; macOS uses the same code, and Windows is untested (an npm `claude.cmd` is handled by starting the program it names, never through a shell).
+On Windows both installs work: the native `claude.exe` is started directly, and an npm `claude.cmd` is handled by starting the program it names, never through a shell.
+If Claude Code is not found or not logged in, the model picker says so in one line, with what to do.
 
 ## Try it from a clone
 
@@ -220,7 +225,9 @@ The switch "Only the picked cards' own messages" leaves out the turns above them
   Send as context only queues the document without calling a model; it reaches the agent with your first message in that session.
   Send and start sends it as a prompt and the agent starts working.
   The dialog then shows the session and the command that opens it: `opencode --server <url> --session <id> <folder>`.
-- **Claude Code**: prompt-tree writes `.prompt-tree/context-<date-time>.md` into the project folder and shows one command that starts Claude Code with the file as its first message: `cd <folder> && claude "$(cat .prompt-tree/context-<date-time>.md)"` (bash or zsh).
+- **Claude Code**: prompt-tree writes `.prompt-tree/context-<date-time>.md` into the project folder and shows one command that starts Claude Code with the file as its first message, in the form of your system's shell.
+  On macOS and Linux (bash or zsh): `cd <folder> && claude "$(cat .prompt-tree/context-<date-time>.md)"`.
+  On Windows (PowerShell): `cd -LiteralPath '<folder>'; if ($?) { claude 'Read .prompt-tree\context-<date-time>.md and follow the instruction at its top.' }`, because PowerShell 5.1 and npm's `claude.cmd` cannot pass a long multi-line message safely.
   A tick box adds `.prompt-tree/` to the project's `.gitignore`; nothing else in the project is touched, and no file is ever overwritten.
 - **Any other agent**: Copy to clipboard, or Save as file.
 
@@ -259,7 +266,7 @@ With Claude Code the same rules hold, built from its own options:
 - A card continues its session with `--resume`, and a branch forks it at the last message of the turn it leaves from (`--fork-session --resume-session-at`).
 - The tool lines come from the tool calls Claude Code reports, and two branches from one turn can answer at once.
 - Sessions are the transcripts in `~/.claude/projects/<folder>/`, so `claude --resume` in that folder finds them; they cannot be renamed, so they keep their first message as their name.
-- Start working session forks the card's session and gives the fork the hand-off document as one read-only message (one answer on your plan), then shows `cd <folder> && claude --resume <id>`.
+- Start working session forks the card's session and gives the fork the hand-off document as one read-only message (one answer on your plan), then shows `cd <folder> && claude --resume <id>` (on Windows the same in PowerShell form).
   You run that in a terminal, where your own Claude Code settings and permission prompts decide what it may change.
 
 Demo mode has a recorded project conversation (a small sample project, recorded from opencode with its free model) and never connects to opencode: its questions replay what the agent did, other questions get a sample answer, and Start working session explains that demo mode cannot start one.
@@ -425,6 +432,7 @@ The two demo models are `demo-a` and `demo-b`.
 - `src/importChats.ts` and `src/importWorker.ts` - reading ChatGPT, Claude and Open WebUI exports into trees, off the page's thread.
 - `src/components/` - the React interface: canvas, cards, panel, sidebar, top bar, composer.
 - `tools/e2e.mjs` - the browser run behind `pnpm e2e`.
+- `tools/ci/` and `.github/workflows/ci.yml` - the checks every pull request runs on Linux, macOS and Windows.
 - `docs/` - the images in this README.
 - `data/` - stored conversations (not committed).
 - `CLAUDE.md` - behaviour specification and engineering rules.
@@ -439,6 +447,10 @@ The two demo models are `demo-a` and `demo-b`.
   To try the built app in demo mode, run `pnpm build`, then `pnpm start:demo`, and open http://127.0.0.1:8787.
 - `pnpm e2e` drives the running demo app in a real browser through the main flows.
   Start `pnpm dev:demo` first, and run `pnpm exec playwright install chromium` once beforehand.
+- CI (`.github/workflows/ci.yml`) runs on ubuntu, macOS and Windows with Node 22 for every pull request, with no keys and nothing spent.
+  It installs, typechecks and builds; packs the package, installs the tarball into an empty folder and starts it with `npx` in demo mode; runs `pnpm e2e` against it; checks the per-user data folder, a save that survives a restart, and that stopping it leaves no process behind (`tools/ci/check-package.mjs`).
+  A fake `claude` (`tools/ci/fake-claude.cjs`, installed as a shell script, or on Windows the way npm installs Claude Code) checks the Claude Code path: the prompt on standard input with quotes, line breaks and shell characters, the system prompt file, a project folder with a space as the working folder, continue and fork, the hand-off file and `.gitignore`, and the shown commands pasted into bash, zsh, PowerShell 5.1 and PowerShell 7 (`tools/ci/check-claude-code.mjs`).
+  What CI cannot cover: a real, logged-in Claude Code on each system, so a change in Claude Code's own output is not caught there; the native `claude.exe` on Windows (CI uses the npm shim); a true Ctrl+C on Windows (CI ends the process tree, which is what closing the window does); and opening a real browser.
 
 ## Credits
 
