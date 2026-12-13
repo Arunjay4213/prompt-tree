@@ -19,15 +19,17 @@
 // in an empty folder outside any project, and nothing saved (`--no-session-persistence`).
 // Not using `--bare`: bare mode ignores the person's claude.ai login and needs an API key.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Usage } from "../../shared/api";
+import { findClaude, spawnClaude, type ClaudeCommand } from "./claudecommand";
 import type { AnswerEnd, OnText, Provider, ProviderRequest } from "./common";
 import { transcriptPrompt } from "./opencode";
 
-const COMMAND = "claude";
+// How to start claude, found once at startup (see claudecommand.ts).
+let CLAUDE: ClaudeCommand = { kind: "missing", reason: "Claude Code was not looked for." };
 
 // Plain answers run here: an empty folder outside the home folder and any repository.
 const PLAIN_DIR = join(tmpdir(), "prompt-tree-claude-code");
@@ -43,7 +45,7 @@ const PLAIN_LIMITS = ["--tools", "", "--strict-mcp-config", "--setting-sources",
 //            reports is what the person pays), false for a Claude plan (the reported cost is only
 //            an estimate at API prices, so prompt-tree shows none). `projectsDir` is where Claude
 //            Code keeps session transcripts.
-// not_found: no `claude` command on the PATH.
+// not_found: no `claude` command on the PATH (or turned off).
 // logged_out / failed: the command is there but cannot answer; `reason` says what to do.
 export type ClaudeCodeStatus =
   | { kind: "ready"; billed: boolean; projectsDir: string; models: string[] }
@@ -54,12 +56,22 @@ export type ClaudeCodeStatus =
 // The aliases every Claude Code accepts for --model (cli-reference), used when the list cannot be read.
 const ALIASES = ["opus", "sonnet", "haiku"];
 
+// The default model when Claude Code is the first provider (the owner's choice): the opus alias. It is
+// offered first, so every fallback that takes the first model agrees with it (a fresh browser, the start
+// box, Combine, the table, ask_in_branch, a project agent, a working session). Always offered, because
+// the CLI always accepts the alias.
+export const CLAUDE_DEFAULT = "opus";
+
+function defaultFirst(models: string[]): string[] {
+  return [CLAUDE_DEFAULT, ...models.filter((m) => m !== CLAUDE_DEFAULT)];
+}
+
 // Runs a short `claude` command and returns its output. Rejects when it cannot start or times out.
 function runShort(args: string[], input: string | null, until: ((stdout: string) => boolean) | null, timeoutMs: number): Promise<{ code: number | null; stdout: string }> {
   return new Promise((resolve, reject) => {
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(COMMAND, args, { cwd: PLAIN_DIR, env: plainEnv(), stdio: "pipe" });
+      child = spawnClaude(CLAUDE, args, PLAIN_DIR, plainEnv());
     } catch (err) {
       reject(err);
       return;
@@ -113,7 +125,7 @@ async function listModels(): Promise<string[]> {
       if (!line.includes('"control_response"')) continue;
       const parsed = JSON.parse(line) as { response?: { response?: { models?: { value?: string; displayName?: string }[] } } };
       const listed = (parsed.response?.response?.models ?? []).map((m) => m.value).filter((v): v is string => typeof v === "string" && v !== "default");
-      if (listed.length > 0) return listed;
+      if (listed.length > 0) return defaultFirst(listed);
       break;
     }
   } catch (err) {
@@ -125,14 +137,14 @@ async function listModels(): Promise<string[]> {
 async function findStatus(): Promise<ClaudeCodeStatus> {
   if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return { kind: "not_found", reason: "Claude Code is turned off with PROMPT_TREE_CLAUDE_CODE=off." };
   mkdirSync(PLAIN_DIR, { recursive: true });
+  CLAUDE = findClaude();
+  if (CLAUDE.kind === "missing") return { kind: "not_found", reason: CLAUDE.reason };
+  if (CLAUDE.kind === "unusable") return { kind: "failed", reason: CLAUDE.reason };
   let status: { code: number | null; stdout: string };
   try {
     status = await runShort(["auth", "status"], null, null, 15000);
   } catch (err) {
-    const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
-    return missing
-      ? { kind: "not_found", reason: "The claude command was not found. Install Claude Code and log in to answer with your Claude plan." }
-      : { kind: "failed", reason: `claude auth status failed: ${(err as Error).message}.` };
+    return { kind: "failed", reason: `${CLAUDE.path} could not be started (${(err as Error).message}).` };
   }
   let auth: { loggedIn?: boolean; authMethod?: string; projectsDirectory?: string; configDirectory?: string } = {};
   try {
@@ -141,7 +153,7 @@ async function findStatus(): Promise<ClaudeCodeStatus> {
     return { kind: "failed", reason: "claude auth status did not print JSON. Update Claude Code (claude update)." };
   }
   if (status.code !== 0 || !auth.loggedIn) return { kind: "logged_out", reason: "Claude Code is installed but not logged in. Run claude in a terminal and log in, then restart prompt-tree." };
-  const projectsDir = auth.projectsDirectory ?? join(auth.configDirectory ?? join(process.env.HOME ?? "", ".claude"), "projects");
+  const projectsDir = auth.projectsDirectory ?? join(auth.configDirectory ?? join(homedir(), ".claude"), "projects");
   const billed = auth.authMethod === "api_key" || auth.authMethod === "api_key_helper";
   return { kind: "ready", billed, projectsDir, models: await listModels() };
 }
@@ -182,7 +194,7 @@ export type ClaudeRun = {
 // Starts `claude` with the prompt on its standard input and hands every printed message to `onMessage`
 // in order. Stopping sends SIGINT first (Claude Code then ends the turn cleanly), then SIGTERM.
 export function startClaude(args: string[], cwd: string, prompt: string, env: NodeJS.ProcessEnv, onMessage: (message: ClaudeMessage) => Promise<void>): ClaudeRun {
-  const child = spawn(COMMAND, ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", ...args], { cwd, env, stdio: "pipe" });
+  const child = spawnClaude(CLAUDE, ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", ...args], cwd, env);
   let stderr = "";
   let limited: ClaudeMessage["rate_limit_info"] | null = null;
   let result: ClaudeMessage | null = null;
@@ -211,7 +223,7 @@ export function startClaude(args: string[], cwd: string, prompt: string, env: No
     }
   });
   const done = new Promise<Awaited<ClaudeRun["done"]>>((resolve) => {
-    child.on("error", (err) => resolve({ kind: "failed", reason: (err as NodeJS.ErrnoException).code === "ENOENT" ? "The claude command was not found." : `claude could not start: ${err.message}` }));
+    child.on("error", (err) => resolve({ kind: "failed", reason: `claude could not start: ${err.message}` }));
     child.on("close", (code) => {
       void chain.then(() => {
         if (result !== null) resolve({ kind: "result", result, limited });
@@ -260,7 +272,12 @@ export function textDelta(message: ClaudeMessage): string | null {
 async function complete(modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal): Promise<AnswerEnd> {
   if (signal.aborted) return { type: "disconnected" };
   const system = request.system === undefined ? PLAIN_SYSTEM : `${PLAIN_SYSTEM}\n\n${request.system}`;
-  const run = startClaude(["--model", modelName, "--system-prompt", system, ...PLAIN_LIMITS], PLAIN_DIR, transcriptPrompt({ messages: request.messages }), plainEnv(), async (message) => {
+  // The system prompt can hold pins and a summary of any length, so it goes in a file, never on the
+  // command line; the messages go through standard input. The file is removed when the run ends.
+  const dir = mkdtempSync(join(tmpdir(), "prompt-tree-claude-system-"));
+  const file = join(dir, "system.md");
+  writeFileSync(file, system);
+  const run = startClaude(["--model", modelName, "--system-prompt-file", file, ...PLAIN_LIMITS], PLAIN_DIR, transcriptPrompt({ messages: request.messages }), plainEnv(), async (message) => {
     const text = textDelta(message);
     if (text) await onText(text);
   });
@@ -278,6 +295,7 @@ async function complete(modelName: string, request: ProviderRequest, onText: OnT
     return { type: "done", outcome: result.stop_reason === "max_tokens" ? "cut_off" : "complete", usage };
   } finally {
     signal.removeEventListener("abort", onAbort);
+    void run.done.finally(() => rmSync(dir, { recursive: true, force: true }));
   }
 }
 
@@ -287,6 +305,7 @@ export async function loadClaudeCode(): Promise<Provider> {
   return {
     id: "claude-code",
     label: "Claude Code",
+    defaultModel: CLAUDE_DEFAULT,
     modelNames: CLAUDE_CODE.kind === "ready" ? CLAUDE_CODE.models : [],
     complete,
   };

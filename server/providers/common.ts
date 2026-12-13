@@ -18,6 +18,9 @@ export type Provider = {
   id: "openai" | "anthropic" | "compatible" | "ollama" | "opencode" | "claude-code" | "demo";
   label: string;
   modelNames: string[];
+  // The model to default to when this is the first active provider and DEFAULT_MODEL is not set;
+  // otherwise its first model.
+  defaultModel?: string;
   complete: (modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal) => Promise<AnswerEnd>;
 };
 

@@ -51,6 +51,8 @@ They count against your plan's usage limits, and when a limit is reached the ans
 prompt-tree shows no cost for them, because the figure Claude Code reports for a plan is an estimate at API prices, not what you pay.
 Plain answers leave nothing behind (`--no-session-persistence`); project conversations keep one Claude Code session per branch in `~/.claude/projects/<folder>/`, which is what lets a branch continue.
 Set `PROMPT_TREE_CLAUDE_CODE=off` to leave Claude Code out.
+The default model is `opus`, as Claude Code offers it; pick `sonnet` or `haiku` in the picker to spend less of your plan.
+It was checked on Linux; macOS uses the same code, and Windows is untested (an npm `claude.cmd` is handled by starting the program it names, never through a shell).
 
 ## Try it from a clone
 

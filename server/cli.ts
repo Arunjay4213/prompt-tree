@@ -15,6 +15,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { findClaude, spawnClaude } from "./providers/claudecommand";
 import { ollamaModels } from "./providers/ollama";
 
 const DEFAULT_PORT = 8787;
@@ -94,19 +95,35 @@ async function chooseDemo(asked: boolean): Promise<DemoChoice> {
   if (asked || process.env.DEMO_MODE === "1") return "asked";
   if (PROVIDER_VARIABLES.some((name) => process.env[name])) return "live";
   if ((await ollamaModels()).length > 0) return "live";
-  return (await claudeLoggedIn()) ? "live" : "nothing_configured";
+  const claude = await claudeLoggedIn();
+  if (claude === "logged_in") return "live";
+  if (claude !== "missing") console.log(`  Claude Code was found but cannot answer: ${claude}`);
+  return "nothing_configured";
 }
 
-// Whether `claude auth status` says logged in (exit code 0). It reads no secret and makes no model call.
-function claudeLoggedIn(): Promise<boolean> {
-  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return Promise.resolve(false);
+// Whether `claude auth status` says logged in (exit code 0): "logged_in", "missing", or the reason it
+// cannot answer. It reads no secret and makes no model call. claude is found as the provider finds it.
+function claudeLoggedIn(): Promise<string> {
+  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return Promise.resolve("missing");
+  const claude = findClaude();
+  if (claude.kind === "missing") return Promise.resolve("missing");
+  if (claude.kind === "unusable") return Promise.resolve(claude.reason);
   return new Promise((resolve) => {
-    const child = spawn("claude", ["auth", "status"], { stdio: "ignore" });
+    let child;
+    try {
+      child = spawnClaude(claude, ["auth", "status"], process.cwd(), process.env);
+    } catch (err) {
+      resolve((err as Error).message);
+      return;
+    }
+    child.stdout.resume();
+    child.stderr.resume();
+    child.stdin.end();
     const timer = setTimeout(() => child.kill("SIGTERM"), 15000);
-    child.on("error", () => resolve(false));
+    child.on("error", (err) => resolve(`${claude.path} could not be started (${err.message}).`));
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve(code === 0);
+      resolve(code === 0 ? "logged_in" : "it is not logged in. Run claude in a terminal and log in.");
     });
   });
 }
