@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { AgentSessionOrigin, AgentToolLine, AgentTurn, AskedBy, BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, ProjectLink, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
+import type { AgentSessionOrigin, AgentToolLine, AgentTurn, AskedBy, BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, ProjectAgent, ProjectLink, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -1705,7 +1705,7 @@ export function agentSessionTitle(conv: Conversation, threadId: string): string 
 export type AgentRequestParts = {
   prompt: string;
   context: string | undefined;
-  previous: { sessionId: string; userMessageId: string } | null;
+  previous: { sessionId: string; userMessageId: string; agent: ProjectAgent } | null;
   transcript: ChatMessage[];
 };
 
@@ -1715,14 +1715,15 @@ export function agentRequestParts(conv: Conversation, turnId: string): AgentRequ
   const plan = contextPlan(conv, found.thread.id, found.index);
   const sent = plan.items.filter((i): i is Extract<ContextItem, { kind: "turn" }> => i.kind === "turn" && i.state === "sent");
   const last = sent.at(-1)?.turn.agent;
-  const previous = last?.sessionId && last.userMessageId ? { sessionId: last.sessionId, userMessageId: last.userMessageId } : null;
+  const previous = last?.sessionId && last.userMessageId ? { sessionId: last.sessionId, userMessageId: last.userMessageId, agent: last.agent ?? "opencode" } : null;
   return { prompt: found.turn.prompt, context: plan.system, previous, transcript: plan.messages };
 }
 
 // waiting -> waiting with a fresh agent record (also on a retry: the old attempt's record goes).
-export function startAgentTurn(conv: Conversation, turnId: string): Conversation {
-  const agent: AgentTurn = { agent: "opencode", access: "read_only", sessionId: null, userMessageId: null, origin: null, tools: [] };
-  return updateTurn(conv, turnId, (t) => (isInFlight(t) ? { ...t, agent } : t));
+// `agent` is the agent of the turn's model.
+export function startAgentTurn(conv: Conversation, turnId: string, agent: ProjectAgent): Conversation {
+  const record: AgentTurn = { agent, access: "read_only", sessionId: null, userMessageId: null, origin: null, tools: [] };
+  return updateTurn(conv, turnId, (t) => (isInFlight(t) ? { ...t, agent: record } : t));
 }
 
 function updateAgent(conv: Conversation, turnId: string, change: (agent: AgentTurn) => AgentTurn): Conversation {
@@ -1749,11 +1750,11 @@ export function cardAgentSession(conv: Conversation, threadId: string): string |
 }
 
 // The turn a working session starts from: the card's last answered turn that has an agent session.
-export function workSessionSource(conv: Conversation, threadId: string): { turn: Turn; sessionId: string; userMessageId: string } | null {
+export function workSessionSource(conv: Conversation, threadId: string): { turn: Turn; sessionId: string; userMessageId: string; agent: ProjectAgent } | null {
   const thread = findThread(conv, threadId);
   const turn = thread?.turns.findLast((t) => canBranchFrom(t) && t.agent?.sessionId && t.agent.userMessageId);
   if (!turn?.agent?.sessionId || !turn.agent.userMessageId) return null;
-  return { turn, sessionId: turn.agent.sessionId, userMessageId: turn.agent.userMessageId };
+  return { turn, sessionId: turn.agent.sessionId, userMessageId: turn.agent.userMessageId, agent: turn.agent.agent ?? "opencode" };
 }
 
 // The cards a working session can start from, the chosen branches first, then tree order.

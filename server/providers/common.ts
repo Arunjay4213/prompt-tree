@@ -15,9 +15,12 @@ export type ProviderRequest = { system?: string; messages: ChatMessage[] };
 // One model provider. `modelNames` is empty when the provider is not configured in the environment.
 // `complete` streams text through `onText` and returns how the answer ended, exactly once.
 export type Provider = {
-  id: "openai" | "anthropic" | "compatible" | "ollama" | "opencode" | "demo";
+  id: "openai" | "anthropic" | "compatible" | "ollama" | "opencode" | "claude-code" | "demo";
   label: string;
   modelNames: string[];
+  // The model to default to when this is the first active provider and DEFAULT_MODEL is not set;
+  // otherwise its first model.
+  defaultModel?: string;
   complete: (modelName: string, request: ProviderRequest, onText: OnText, signal: AbortSignal) => Promise<AnswerEnd>;
 };
 

@@ -1,11 +1,12 @@
 // Smoke run of the main path of prompt-tree in a real browser, about a minute.
 // Needs the app running in demo mode (`pnpm dev:demo`). Run with `pnpm e2e`.
+// PROMPT_TREE_URL points it at the page on another port (default http://localhost:5173).
 // Each step prints PASS or FAIL. The run fails on a failed step, a page error or a console error.
 // It creates conversations titled "E2E ..." and deletes them at the end.
 
 import { chromium } from "playwright";
 
-const URL = "http://localhost:5173";
+const URL = process.env.PROMPT_TREE_URL ?? "http://localhost:5173";
 const TITLE = "E2E ";
 const STEP_MS = 20_000;
 

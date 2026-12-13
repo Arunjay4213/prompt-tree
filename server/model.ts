@@ -5,6 +5,7 @@
 import type { ModelInfo, ServerMode } from "../shared/api";
 import { DEMO } from "./env";
 import { anthropic } from "./providers/anthropic";
+import { loadClaudeCode } from "./providers/claudecode";
 import type { AnswerEnd, OnText, Provider, ProviderRequest } from "./providers/common";
 import { compatible } from "./providers/compatible";
 import { demo } from "./providers/demo";
@@ -16,7 +17,8 @@ export type { AnswerEnd } from "./providers/common";
 
 // Order matters: it is the order of the model list and decides the default model.
 // Ollama's and opencode's models come from their local servers, so they are loaded (once) before the server starts.
-const PROVIDERS: Provider[] = DEMO ? [demo] : [openai, anthropic, compatible, await loadOllama(), await loadOpencode()];
+// Claude Code (the person's own logged-in `claude` command) comes last, so a configured key stays the default.
+const PROVIDERS: Provider[] = DEMO ? [demo] : [openai, anthropic, compatible, await loadOllama(), await loadOpencode(), await loadClaudeCode()];
 
 export const ACTIVE_PROVIDERS = PROVIDERS.filter((provider) => provider.modelNames.length > 0);
 
@@ -32,8 +34,14 @@ export const MODELS: ModelInfo[] = ACTIVE_PROVIDERS.flatMap((provider) =>
 export const MODE: ServerMode =
   DEMO ? "demo" : MODELS.length > 0 ? "live" : "no_key";
 
+// DEFAULT_MODEL when it is offered, otherwise the first provider's own default (Claude Code: opus), otherwise the first model. The browser uses it when it has no stored choice, and
+// ask_in_branch when the card's model is gone.
+const FIRST = ACTIVE_PROVIDERS[0];
 export const DEFAULT_MODEL: string | null =
-  MODELS.find((model) => model.id === process.env.DEFAULT_MODEL)?.id ?? MODELS[0]?.id ?? null;
+  MODELS.find((model) => model.id === process.env.DEFAULT_MODEL)?.id ??
+  (FIRST?.defaultModel && FIRST.modelNames.includes(FIRST.defaultModel) ? `${FIRST.id}:${FIRST.defaultModel}` : null) ??
+  MODELS[0]?.id ??
+  null;
 
 // Where a completion request goes.
 // no_provider:   nothing is configured; the answer is a single error event that says how to fix it

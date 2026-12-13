@@ -10,6 +10,7 @@ import {
   closeProjectDialog,
   openProjectDialog,
   selectModels,
+  selectNextAgent,
   selectOpenConversation,
   selectProjectDialog,
   setProjectDirectory,
@@ -25,7 +26,14 @@ import { Button, ICON, IconButton, LabelSm, Tip } from "./ui";
 function agentOffered(s: State): boolean {
   if (s.health.kind !== "ready") return false;
   const kind = s.health.health.agents?.opencode.kind;
-  return kind === "ready" || kind === "demo";
+  return kind === "ready" || kind === "demo" || s.health.health.agents?.["claude-code"]?.kind === "ready";
+}
+
+// The names of the agents that can answer here, for the folder texts ("opencode", "Claude Code").
+function selectAgentNames(s: State): string {
+  const agents = s.health.kind === "ready" ? s.health.health.agents : undefined;
+  const names = [agents?.opencode.kind === "ready" ? "opencode" : null, agents?.["claude-code"]?.kind === "ready" ? "Claude Code" : null].filter((n) => n !== null);
+  return names.length === 0 ? "opencode" : names.join(" or ");
 }
 
 // Whether the composer row has anything to show for "who answers".
@@ -110,9 +118,10 @@ function TiedAnswerer({ className, labelled, directory }: { className: string; l
     if (next !== chip) setChip(next);
   });
   const shown = folderName(directory);
+  const agent = useStore((s) => (selectNextAgent(s) === "claude-code" ? "Claude Code" : "opencode"));
   return (
     <span ref={root} data-testid="answerer" data-chip={chip} className={`flex min-w-0 items-center gap-1 ${className}`}>
-      <Tip content={`opencode answers in ${directory}. It can read and search the files there and cannot change them. Click to see or change the folder.`}>
+      <Tip content={`${agent} answers in ${directory}. It can read and search the files there and cannot change them. Click to see or change the folder.`}>
         <button
           type="button"
           data-testid="project-badge"
@@ -149,6 +158,7 @@ function ProjectDialog() {
     return allowed && !allowed.ok ? allowed.reason : null;
   });
   const target = useStore((s) => (s.health.kind === "ready" ? s.health.health.agents?.opencode : undefined));
+  const agents = useStore(selectAgentNames);
   const open = dialog.kind !== "closed";
   const directory = dialog.kind === "closed" ? "" : dialog.directory;
   const checking = dialog.kind === "checking";
@@ -160,8 +170,9 @@ function ProjectDialog() {
           <Dialog.Content data-testid="project-dialog" className="dialog-content ticks w-full max-w-[520px] rounded-panel border border-fg bg-bg p-5 outline-none sm:p-6">
             <Dialog.Title className="text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">{project ? "Project folder" : "Answer from a project folder"}</Dialog.Title>
             <Dialog.Description className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">
-              A coding agent (opencode) answers every message of this conversation in the folder. It can read and search the files there and cannot change them,
-              run commands or read .env files. Each branch becomes a session in your opencode, titled after this conversation.
+              A coding agent ({agents}, the agent of the model you pick) answers every message of this conversation in the folder. It can read and search the
+              files there and cannot change them or run commands. Each branch becomes a session of that agent: in your opencode, titled after this conversation,
+              or in Claude Code's session list for the folder.
             </Dialog.Description>
             {target?.kind === "demo" && (
               <p className="mt-2 text-[13.5px] leading-[1.5] text-pretty text-muted">Demo mode does not connect to opencode: answers here are recorded or sample answers.</p>

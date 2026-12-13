@@ -5,7 +5,8 @@
 // It starts the server with nothing to configure:
 // - provider keys already in the environment are used (the same variables as in .env.example),
 // - a running Ollama on this machine is found and its models are listed,
-// - with neither, it starts in demo mode and says how to add a key,
+// - a logged-in Claude Code (the `claude` command) answers with the person's own Claude plan,
+// - with none of these, it starts in demo mode and says how to add a key,
 // - conversations are kept in a per-user folder (server/paths.ts), not in the package,
 // - it picks a free port when the default one is taken, prints the address, opens the browser,
 //   and stops on Ctrl+C.
@@ -14,6 +15,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { findClaude, spawnClaude } from "./providers/claudecommand";
 import { ollamaModels } from "./providers/ollama";
 
 const DEFAULT_PORT = 8787;
@@ -32,7 +34,8 @@ Options:
   --version        Show the version
 
 Models come from keys already in the environment (OPENAI_API_KEY, ANTHROPIC_API_KEY,
-COMPATIBLE_BASE_URL with COMPATIBLE_MODELS, OPENCODE_URL) and from a running Ollama.
+COMPATIBLE_BASE_URL with COMPATIBLE_MODELS, OPENCODE_URL), from a running Ollama, and from
+Claude Code when the claude command is installed and logged in (it uses your Claude plan).
 With none of them, prompt-tree starts in demo mode.`;
 
 // What the command line asked for.
@@ -84,14 +87,45 @@ const PROVIDER_VARIABLES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COMPATIBLE_B
 
 // Why the server runs in demo mode, or that it does not.
 // asked:              --demo or DEMO_MODE=1.
-// nothing_configured: no provider variable is set and Ollama is not running.
+// nothing_configured: no provider variable is set, Ollama is not running and Claude Code is not logged in.
 // live:               at least one provider may be used.
 type DemoChoice = "asked" | "nothing_configured" | "live";
 
 async function chooseDemo(asked: boolean): Promise<DemoChoice> {
   if (asked || process.env.DEMO_MODE === "1") return "asked";
   if (PROVIDER_VARIABLES.some((name) => process.env[name])) return "live";
-  return (await ollamaModels()).length > 0 ? "live" : "nothing_configured";
+  if ((await ollamaModels()).length > 0) return "live";
+  const claude = await claudeLoggedIn();
+  if (claude === "logged_in") return "live";
+  if (claude !== "missing") console.log(`  Claude Code was found but cannot answer: ${claude}`);
+  return "nothing_configured";
+}
+
+// Whether `claude auth status` says logged in (exit code 0): "logged_in", "missing", or the reason it
+// cannot answer. It reads no secret and makes no model call. claude is found as the provider finds it.
+function claudeLoggedIn(): Promise<string> {
+  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return Promise.resolve("missing");
+  const claude = findClaude();
+  if (claude.kind === "missing") return Promise.resolve("missing");
+  if (claude.kind === "unusable") return Promise.resolve(claude.reason);
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawnClaude(claude, ["auth", "status"], process.cwd(), process.env);
+    } catch (err) {
+      resolve((err as Error).message);
+      return;
+    }
+    child.stdout.resume();
+    child.stderr.resume();
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill("SIGTERM"), 15000);
+    child.on("error", (err) => resolve(`${claude.path} could not be started (${err.message}).`));
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? "logged_in" : "it is not logged in. Run claude in a terminal and log in.");
+    });
+  });
 }
 
 // WSL runs Linux, but the browser is on the Windows side.
@@ -171,10 +205,13 @@ async function main(): Promise<void> {
   switch (MODE) {
     case "live":
       console.log(`  Models: ${ACTIVE_PROVIDERS.map((p) => `${p.label} (${p.modelNames.length})`).join(", ")}`);
+      if (ACTIVE_PROVIDERS.length === 1 && ACTIVE_PROVIDERS[0]!.id === "claude-code") {
+        console.log("  No API key or Ollama was found, so answers come from your logged-in Claude Code and use your Claude plan.");
+      }
       break;
     case "demo":
       console.log(demo === "nothing_configured"
-        ? "  Demo mode: no API key and no running Ollama were found, so answers are recorded samples and nothing is spent."
+        ? "  Demo mode: no API key, no running Ollama and no logged-in Claude Code were found, so answers are recorded samples and nothing is spent."
         : "  Demo mode: answers are recorded samples and nothing is spent.");
       console.log("  To use real models, stop with Ctrl+C and start again with a key:");
       console.log(keyLine());

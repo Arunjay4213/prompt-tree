@@ -31,10 +31,28 @@ It opens prompt-tree in your browser, with nothing to set up:
 
 - API keys already in your environment are used (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and the other variables in `.env.example`).
 - A running Ollama on this machine is found by itself, and all its installed models are offered.
-- With no key and no Ollama, it starts in demo mode and prints the one line that adds a key, for example `OPENAI_API_KEY=sk-... npx prompt-tree-app` (in PowerShell: `$env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app`).
+- A logged-in Claude Code is found by itself too (see below).
+- With no key, no Ollama and no logged-in Claude Code, it starts in demo mode and prints the one line that adds a key, for example `OPENAI_API_KEY=sk-... npx prompt-tree-app` (in PowerShell: `$env:OPENAI_API_KEY="sk-..."; npx prompt-tree-app`).
 - Conversations are saved in your user folder, so they are still there next time: `~/.local/share/prompt-tree` on Linux and WSL, `~/Library/Application Support/prompt-tree` on macOS, `%APPDATA%\prompt-tree` on Windows.
 - If port 8787 is taken it uses the next free one, and Ctrl+C stops it.
   `--port <number>` picks the port, `--no-open` does not open the browser, `--demo` forces demo mode, and `--help` lists the options.
+
+### With a Claude subscription and no API key
+
+If Claude Code is installed and logged in with your Claude plan, prompt-tree answers through it, with nothing to set up.
+Run `npx prompt-tree-app` as above: with no API key and no Ollama it starts with real answers from Claude Code and prints one line saying that they use your Claude plan.
+The model picker then lists the models your Claude Code offers under Claude Code.
+Every answer is one `claude -p` run of your own `claude` command, so prompt-tree never sees your login.
+A plain conversation gets no tools at all, runs in an empty folder outside your projects, and loads none of your settings, hooks, MCP servers, CLAUDE.md or memory, so it answers like a plain chat model.
+Every model call of the app goes this way: answers, Ask each, several models at once, Combine, the checklist, the comparison table, the summary and the MCP tool `ask_in_branch`.
+A project conversation can use Claude Code as its read-only coding agent (see "Plan with a coding agent in your project").
+Answers start a few seconds later than with an API key, because each one starts a new process.
+They count against your plan's usage limits, and when a limit is reached the answer shows Claude Code's own message.
+prompt-tree shows no cost for them, because the figure Claude Code reports for a plan is an estimate at API prices, not what you pay.
+Plain answers leave nothing behind (`--no-session-persistence`); project conversations keep one Claude Code session per branch in `~/.claude/projects/<folder>/`, which is what lets a branch continue.
+Set `PROMPT_TREE_CLAUDE_CODE=off` to leave Claude Code out.
+The default model is `opus`, as Claude Code offers it; pick `sonnet` or `haiku` in the picker to spend less of your plan.
+It was checked on Linux; macOS uses the same code, and Windows is untested (an npm `claude.cmd` is handled by starting the program it names, never through a shell).
 
 ## Try it from a clone
 
@@ -213,8 +231,9 @@ Demo mode supports selecting, the preview, copy and save, and writing the Claude
 
 A conversation can be tied to a project folder, so a coding agent answers it from the project's files instead of a plain model answering from memory.
 Press Project folder on the start screen (or the folder button next to the model in the composer), type the folder, and press Tie to folder; the server checks that the folder exists.
-The composer then shows the folder's name, and every answer comes from opencode working in that folder.
-It needs `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set to your `opencode serve`, as for Send to coding agent; the button shows only when opencode is set up, or in demo mode.
+The composer then shows the folder's name, and every answer comes from a coding agent working in that folder: opencode, or Claude Code when you pick one of its models.
+opencode needs `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set to your `opencode serve`, as for Send to coding agent; Claude Code needs only to be installed and logged in.
+The button shows only when one of them is set up, or in demo mode.
 
 - **Read-only**: the agent can read, list and search the project's files (opencode's `read`, `glob` and `grep` tools) and nothing else: no edits, no commands, no web, no files outside the folder, and no `.env` files.
   This is a rule list on each opencode session (deny everything, then allow those three), not opencode's plan agent, which still lets the model run shell commands.
@@ -233,6 +252,15 @@ It needs `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set to your `opencode serve`, 
   The dialog says exactly that before anything runs, and nothing starts until you press the button.
   It then shows the command that opens the session: `opencode --server <url> --session <id> <folder>`.
   The planning sessions stay read-only.
+
+With Claude Code the same rules hold, built from its own options:
+
+- Every run gets only the Read, Grep and Glob tools, in "don't ask" mode, with no MCP servers and no settings files, so no hooks run; the limits are passed on every run, because Claude Code does not store them on the session.
+- A card continues its session with `--resume`, and a branch forks it at the last message of the turn it leaves from (`--fork-session --resume-session-at`).
+- The tool lines come from the tool calls Claude Code reports, and two branches from one turn can answer at once.
+- Sessions are the transcripts in `~/.claude/projects/<folder>/`, so `claude --resume` in that folder finds them; they cannot be renamed, so they keep their first message as their name.
+- Start working session forks the card's session and gives the fork the hand-off document as one read-only message (one answer on your plan), then shows `cd <folder> && claude --resume <id>`.
+  You run that in a terminal, where your own Claude Code settings and permission prompts decide what it may change.
 
 Demo mode has a recorded project conversation (a small sample project, recorded from opencode with its free model) and never connects to opencode: its questions replay what the agent did, other questions get a sample answer, and Start working session explains that demo mode cannot start one.
 

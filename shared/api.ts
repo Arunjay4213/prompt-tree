@@ -235,9 +235,11 @@ export type ServerMode = "live" | "demo" | "no_key";
 // One model the server can use.
 // id:           `<provider>:<model name>`, for example `openai:gpt-6-luna`; this is what requests name
 // name:         the model name alone, for example `gpt-6-luna`
-// provider:     one of `openai`, `anthropic`, `compatible`, `ollama`, `opencode`, `demo`
+// provider:     one of `openai`, `anthropic`, `compatible`, `ollama`, `opencode`, `claude-code`, `demo`
 // providerName: the label to show: `OpenAI`, `Anthropic`, the configured name of the compatible
-//               endpoint, or `Demo`
+//               endpoint, `Claude Code` (the person's own logged-in claude command), or `Demo`
+// For `claude-code`, `name` is what Claude Code's --model takes: an alias (`opus`, `sonnet`, `haiku`)
+// or a full model name, as Claude Code lists them for the person's login.
 export type ModelInfo = { id: string; name: string; provider: string; providerName: string };
 
 // defaultModel is an id from `models`, or null when `models` is empty.
@@ -251,7 +253,7 @@ export type Health = {
   demo?: { suggestedPrompt: string };
   handoff: { opencode: OpencodeTarget };
   mcp?: { url: string }; // the MCP endpoint coding agents connect to; absent from servers older than it
-  agents?: { opencode: ProjectAgentTarget }; // project conversations; absent from servers older than them
+  agents?: { opencode: ProjectAgentTarget; "claude-code"?: ProjectAgentTarget }; // project conversations; absent from servers older than them
 };
 
 export type SaveConflict = { error: string; currentUpdatedAt: number | null };
@@ -379,23 +381,25 @@ export const WAIT_GRACE_MS = 15_000;
 // POST /api/agent/rename    body: AgentRenameRequest  -> { ok: true }
 //
 // A conversation can be tied to a project folder. Its turns are then answered by a coding agent
-// (opencode) that works in that folder with read-only tools: read, glob and grep are allowed,
-// everything else is denied, and .env files cannot be read. Each branch is a session of the agent:
+// (opencode, or Claude Code: the agent of the turn's model) that works in that folder with read-only
+// tools: read, glob and grep are allowed, everything else is denied (opencode also refuses .env
+// files; Claude Code gets only the Read, Grep and Glob tools). Each branch is a session of the agent:
 // continuing a card prompts the session of its last answer with only the new message; a branch from
 // an earlier turn forks that session before the next message. Sessions are kept (they show in the
 // person's opencode session list), titled with the conversation title and the card's place.
 
-export type ProjectAgent = "opencode";
+export type ProjectAgent = "opencode" | "claude-code";
 
 // `directory` is the real absolute path the server checked when the conversation was tied.
 export type ProjectLink = { directory: string; agent: ProjectAgent };
 
 // Whether project conversations can be answered.
-// ready:          a local opencode server is configured; `models` are its ModelInfo ids, `url` its address.
-// demo:           demo mode: recorded agent answers, never a connection to opencode.
-// not_configured: no opencode server; `reason` says how to set it up.
+// ready:          the agent can answer; `models` are its ModelInfo ids, `url` the opencode server's address
+//                 (none for Claude Code, which runs as a command).
+// demo:           demo mode: recorded agent answers, never a connection to an agent.
+// not_configured: the agent is not set up; `reason` says how to set it up.
 export type ProjectAgentTarget =
-  | { kind: "ready"; url: string; models: string[] }
+  | { kind: "ready"; url?: string; models: string[] }
   | { kind: "demo" }
   | { kind: "not_configured"; reason: string };
 
@@ -416,8 +420,11 @@ export type AgentToolLine = { id: string; text: string; status: AgentToolStatus 
 //                  the path as text first; the files the agent read before are not in it.
 export type AgentSessionOrigin = "new" | "continued" | "forked" | "from_transcript" | "rebuilt";
 
-// What the agent did for one turn. `sessionId` and `userMessageId` are from the same opencode
-// session (a fork has new message ids); both are null until the session is known.
+// What the agent did for one turn. `sessionId` and `userMessageId` are from the same session; both
+// are null until the session is known. `userMessageId` marks where the turn ends in that session:
+// for opencode the turn's user message id (a fork has new message ids), for Claude Code the uuid of
+// the turn's last assistant message (uuids are kept across forks; a fork starts at it with
+// --resume-session-at). `agent` is missing on turns saved before Claude Code existed: opencode.
 export type AgentTurn = {
   agent: ProjectAgent;
   access: "read_only";
@@ -439,7 +446,7 @@ export type AgentAnswerRequest = {
   title: string;
   prompt: string;
   context?: string;
-  previous: { sessionId: string; userMessageId: string } | null;
+  previous: { sessionId: string; userMessageId: string; agent?: ProjectAgent } | null;
   transcript: ChatMessage[];
 };
 
@@ -452,8 +459,10 @@ export type AgentStreamEvent =
 
 // Start working session: fork the session of the given turn, lift the read-only rules on the fork
 // only, and send it `text` (the hand-off document). The planning sessions keep their rules.
-export type WorkSessionRequest = { directory: string; sessionId: string; userMessageId: string; title: string; text: string };
-export type WorkSessionResult = { sessionId: string; title: string; directory: string; command: string };
+// `agent` is the agent of that turn (missing: opencode), `model` its model. For Claude Code the fork gets the document as
+// one read-only message, and `command` resumes the fork in a terminal with the person's normal tools.
+export type WorkSessionRequest = { directory: string; sessionId: string; userMessageId: string; title: string; text: string; agent?: ProjectAgent; model?: string | null };
+export type WorkSessionResult = { sessionId: string; title: string; directory: string; command: string; agent?: ProjectAgent };
 
 // POST /api/agent/rename body: AgentRenameRequest -> { ok: true }. After a card moved (split off,
 // merge into its parent), the session of its last answered turn gets the card's new title.

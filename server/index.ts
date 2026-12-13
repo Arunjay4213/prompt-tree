@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { AgentAnswerRequest, AgentStreamEvent, CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
-import { AGENT_TARGET, agentAnswer, renameSession, startWorkSession } from "./agent";
+import { AGENT_TARGET, CLAUDE_TARGET, agentAnswer, renameSession, startWorkSession } from "./agent";
 import { treeEvents } from "./events";
 import { endExploration, listExplorations, sendDecision } from "./explorations";
 import type { Changed } from "./explorations";
@@ -36,7 +36,7 @@ const health: Health = {
   defaultModel: DEFAULT_MODEL,
   handoff: { opencode: OPENCODE_TARGET },
   mcp: { url: `http://127.0.0.1:${PORT}${MCP_PATH}` },
-  agents: { opencode: AGENT_TARGET },
+  agents: { opencode: AGENT_TARGET, "claude-code": CLAUDE_TARGET },
 };
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
 
@@ -208,9 +208,9 @@ app.post("/api/agent/answer", async (c) => {
 app.post("/api/agent/work", handoffLimit, async (c) => {
   const parsed = await handoffBody(c);
   if (parsed.kind === "bad") return badRequest(c, parsed.error);
-  const { directory, text, sessionId, userMessageId, title } = parsed.body as { directory: string; text: string; sessionId: unknown; userMessageId: unknown; title: unknown };
+  const { directory, text, sessionId, userMessageId, title, agent, model } = parsed.body as { directory: string; text: string; sessionId: unknown; userMessageId: unknown; title: unknown; agent?: unknown; model?: unknown };
   if (typeof sessionId !== "string" || typeof userMessageId !== "string" || typeof title !== "string") return badRequest(c, "sessionId, userMessageId and title must be strings.");
-  const outcome = await startWorkSession(directory, sessionId, userMessageId, title, text);
+  const outcome = await startWorkSession(directory, sessionId, userMessageId, title, text, agent === "claude-code" ? "claude-code" : "opencode", typeof model === "string" ? model : null);
   return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
 });
 
