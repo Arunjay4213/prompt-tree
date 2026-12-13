@@ -14,15 +14,20 @@ function iconFor(line: AgentToolLine): LucideIcon {
 }
 
 
+// The agent's name as people know it. Turns saved before Claude Code existed have no agent field set to it.
+function agentName(agent: AgentTurn["agent"] | undefined): string {
+  return agent === "claude-code" ? "Claude Code" : "opencode";
+}
+
 // Said only when it is worth knowing; a continued or new session needs no note.
-function originNote(origin: AgentSessionOrigin | null): string | null {
+function originNote(origin: AgentSessionOrigin | null, name: string): string | null {
   switch (origin) {
     case "forked":
       return "New session forked from the earlier answer";
     case "from_transcript":
       return "New session that got the earlier messages as text";
     case "rebuilt":
-      return "The earlier session was gone in opencode, so a new one got the earlier messages as text; files read before are not in it";
+      return `The earlier session was gone in ${name}, so a new one got the earlier messages as text; files read before are not in it`;
     case "new":
     case "continued":
     case null:
@@ -31,13 +36,13 @@ function originNote(origin: AgentSessionOrigin | null): string | null {
 }
 
 export function AgentActivity({ agent, live }: { agent: AgentTurn; live: boolean }) {
-  const note = originNote(agent.origin);
+  const note = originNote(agent.origin, agentName(agent.agent));
   return (
     <div data-testid="agent-activity" className="mt-1 mb-3">
       <Tip content="The agent could read, list and search the project's files, and could not change them or run commands.">
         <p tabIndex={0} data-testid="agent-read-only" className="label-sm mb-1 flex w-fit items-center gap-1.5 text-muted outline-none">
           <Lock {...ICON} size={12} />
-          {agent.agent} agent · read-only
+          {agentName(agent.agent)} agent · read-only
         </p>
       </Tip>
       {agent.tools.length > 0 && (

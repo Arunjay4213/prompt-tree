@@ -4,7 +4,7 @@
 // conversation keeps streaming and saving while another one is open.
 
 import { create } from "zustand";
-import type { AgentStreamEvent, BranchKind, ChatMessage, Conversation, ConversationSummary, DecisionRecordUse, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, SiblingSet, SourceRef, StreamEvent, Thread, TreeEvent, Usage, WorkSessionResult } from "../shared/api";
+import type { AgentStreamEvent, BranchKind, ChatMessage, Conversation, ConversationSummary, DecisionRecordUse, FileHandoffResult, Health, ModelInfo, OpencodeHandoffResult, ProjectAgent, SiblingSet, SourceRef, StreamEvent, Thread, TreeEvent, Usage, WorkSessionResult } from "../shared/api";
 import * as api from "./api";
 import * as compare from "./compare";
 import { CHECKLIST_SYSTEM, checklistMessage, parseChecklist } from "./deliver";
@@ -1652,6 +1652,8 @@ export async function sendHandoff(target: HandoffTarget, options: { addToGitigno
               userMessageId: work.userMessageId,
               title: `${tree.conversationTitle(conv)} - working session`,
               text: doc.text,
+              agent: work.agent,
+              model: work.turn.model,
             }),
           }
         : target === "claude-file"
@@ -2280,27 +2282,44 @@ export function selectProjectDialog(s: State): ProjectDialog {
   return d.kind !== "closed" && d.conversationId === s.openId ? d : PROJECT_CLOSED;
 }
 
-// The models that answer project conversations: opencode's when it is set up, the demo models in
-// demo mode (recorded agent answers), none otherwise.
+// The models that answer project conversations: those of every agent that is set up (opencode,
+// Claude Code), the demo models in demo mode (recorded agent answers), none otherwise.
 export function selectAgentModels(s: State): ModelInfo[] {
   if (s.health.kind !== "ready") return [];
-  const target = s.health.health.agents?.opencode;
-  if (target?.kind === "ready") return s.health.health.models.filter((m) => target.models.includes(m.id));
-  return target?.kind === "demo" ? s.health.health.models : [];
+  const agents = s.health.health.agents;
+  if (agents?.opencode.kind === "demo") return s.health.health.models;
+  const ids = [agents?.opencode, agents?.["claude-code"]].flatMap((target) => (target?.kind === "ready" ? target.models : []));
+  return s.health.health.models.filter((m) => ids.includes(m.id));
+}
+
+// The agent that answers with a model: Claude Code for its models, opencode for every other.
+export function agentOfModel(model: string | null): ProjectAgent {
+  return model?.startsWith("claude-code:") ? "claude-code" : "opencode";
 }
 
 // The model a project conversation's turn uses: its own when the agent offers it, then the current
 // choice when the agent offers that, then the agent's first model; null when there is no agent.
 function agentModel(preferred: string | null): string | null {
-  const ids = selectAgentModels(get()).map((m) => m.id);
-  const choice = chosenModel();
+  return agentModelIn(get(), preferred);
+}
+
+function agentModelIn(s: State, preferred: string | null): string | null {
+  const ids = selectAgentModels(s).map((m) => m.id);
+  const choice = s.modelChoice.kind === "chosen" ? s.modelChoice.id : s.modelChoice.kind === "several" ? (s.modelChoice.ids[0] ?? null) : null;
   return preferred !== null && ids.includes(preferred) ? preferred : choice !== null && ids.includes(choice) ? choice : (ids[0] ?? null);
+}
+
+// The agent the next message of a project conversation goes to (by the model it will use).
+export function selectNextAgent(s: State): ProjectAgent {
+  return agentOfModel(agentModelIn(s, null));
 }
 
 function noAgentReason(): string {
   const health = get().health;
   const target = health.kind === "ready" ? health.health.agents?.opencode : undefined;
-  return target?.kind === "not_configured" ? `No coding agent is set up for project conversations. ${target.reason}` : "No coding agent is available for project conversations.";
+  const claude = health.kind === "ready" ? health.health.agents?.["claude-code"] : undefined;
+  const reasons = [target, claude].flatMap((t) => (t?.kind === "not_configured" ? [t.reason] : []));
+  return reasons.length > 0 ? `No coding agent is set up for project conversations. ${reasons.join(" ")}` : "No coding agent is available for project conversations.";
 }
 
 // A turn of a project conversation: the agent answers in the project folder, in the session of the
@@ -2308,7 +2327,7 @@ function noAgentReason(): string {
 // lines, the session and the usage are written into the turn as they arrive.
 async function startAgentTurnStream(conversationId: string, turnId: string) {
   const model = agentModel(tree.findTurn(get().conversations[conversationId]!, turnId)?.turn.model ?? null);
-  writeConversation(conversationId, (c) => tree.startAgentTurn(tree.setWaitingTurnModel(c, turnId, model), turnId));
+  writeConversation(conversationId, (c) => tree.startAgentTurn(tree.setWaitingTurnModel(c, turnId, model), turnId, agentOfModel(model)));
   const conv = get().conversations[conversationId];
   const found = conv ? tree.findTurn(conv, turnId) : undefined;
   if (!conv?.project || !found) return;
@@ -2381,7 +2400,7 @@ export async function tieProject() {
     const conv = get().conversations[conversationId];
     const allowed = conv ? tree.projectChangeAllowed(conv) : { ok: false as const, reason: "The conversation is gone." };
     if (conv && (allowed.ok || conv.project?.directory === checked.directory)) {
-      writeConversation(conversationId, (c) => tree.setProject(c, { directory: checked.directory, agent: "opencode" }), "now");
+      writeConversation(conversationId, (c) => tree.setProject(c, { directory: checked.directory, agent: agentOfModel(agentModel(null)) }), "now");
       setHandoffDirectory(checked.directory);
     } else {
       next = { kind: "failed", conversationId, directory, reason: allowed.ok ? "The conversation is gone." : allowed.reason };

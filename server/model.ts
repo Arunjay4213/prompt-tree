@@ -5,6 +5,7 @@
 import type { ModelInfo, ServerMode } from "../shared/api";
 import { DEMO } from "./env";
 import { anthropic } from "./providers/anthropic";
+import { loadClaudeCode } from "./providers/claudecode";
 import type { AnswerEnd, OnText, Provider, ProviderRequest } from "./providers/common";
 import { compatible } from "./providers/compatible";
 import { demo } from "./providers/demo";
@@ -16,7 +17,8 @@ export type { AnswerEnd } from "./providers/common";
 
 // Order matters: it is the order of the model list and decides the default model.
 // Ollama's and opencode's models come from their local servers, so they are loaded (once) before the server starts.
-const PROVIDERS: Provider[] = DEMO ? [demo] : [openai, anthropic, compatible, await loadOllama(), await loadOpencode()];
+// Claude Code (the person's own logged-in `claude` command) comes last, so a configured key stays the default.
+const PROVIDERS: Provider[] = DEMO ? [demo] : [openai, anthropic, compatible, await loadOllama(), await loadOpencode(), await loadClaudeCode()];
 
 export const ACTIVE_PROVIDERS = PROVIDERS.filter((provider) => provider.modelNames.length > 0);
 

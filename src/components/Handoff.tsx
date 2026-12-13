@@ -469,7 +469,7 @@ function WorkSentView({ result }: { result: Extract<HandoffResult, { kind: "work
         </Field>
       </div>
       <div className="mt-4">
-        <Label>Open it in opencode</Label>
+        <Label>{text.open}</Label>
         <CommandBox command={result.command} />
       </div>
       <div className="mt-6 flex flex-wrap justify-end gap-2">

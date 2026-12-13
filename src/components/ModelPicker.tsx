@@ -77,6 +77,11 @@ export function ModelPicker({
             <Menu.Group key={provider}>
               {(i > 0 || several) && <Menu.Separator className="mx-1 my-1 h-px bg-line-soft" />}
               <Menu.Label className="label-sm px-2 pt-2 pb-1">{provider}</Menu.Label>
+              {items[0]?.provider === "claude-code" && (
+                <p data-testid="claude-code-note" className="max-w-[260px] px-2 pb-1 text-[12.5px] leading-[1.4] text-pretty text-muted">
+                  Your own Claude Code, on your Claude plan. Each answer starts a claude process, so it begins a few seconds later than with an API key.
+                </p>
+              )}
               {several ? (
                 items.map((m) => {
                   const on = ticked.includes(m.id);
