@@ -40,7 +40,9 @@ export function ModelPicker({
   const combineChoice = useCombineModel((s) => s.combine);
   // Whether the pointer went down on a row's box: then the row ticks instead of picking.
   const onBox = useRef(false);
-  if (models.length < 2 || choice.kind === "none") return null;
+  // Why the person's Claude Code cannot answer (not found, not logged in), shown under the models.
+  const claudeNote = useStore((s) => (s.health.kind === "ready" && !combine ? s.health.health.claudeCode : undefined));
+  if (models.length < (claudeNote ? 1 : 2) || choice.kind === "none") return null;
   const ticked = choice.kind === "chosen" ? [choice.id] : choice.ids;
   const combineId = combineChoice.kind === "chosen" && models.some((m) => m.id === combineChoice.id) ? combineChoice.id : null;
   const primary = combine && combineId !== null ? combineId : ticked[0]!;
@@ -137,6 +139,15 @@ export function ModelPicker({
               )}
             </Menu.Group>
           ))}
+          {claudeNote && (
+            <Menu.Group>
+              <Menu.Separator className="mx-1 my-1 h-px bg-line-soft" />
+              <Menu.Label className="label-sm px-2 pt-2 pb-1">Claude Code</Menu.Label>
+              <p data-testid="claude-code-unavailable" className="max-w-[260px] px-2 pb-2 text-[12.5px] leading-[1.4] text-pretty text-muted">
+                {claudeNote.reason}
+              </p>
+            </Menu.Group>
+          )}
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>

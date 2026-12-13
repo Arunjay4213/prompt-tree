@@ -8,6 +8,8 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { AgentAnswerRequest, AgentStreamEvent, CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
 import { AGENT_TARGET, CLAUDE_TARGET, agentAnswer, renameSession, startWorkSession } from "./agent";
@@ -20,6 +22,7 @@ import { DIST_DIR, HAS_BUILT_APP, notePage, PAGE_SOURCE, PORT } from "./page";
 import { ACTIVE_PROVIDERS, completeAnswer, DEFAULT_MODEL, MODE, MODELS, routeModel } from "./model";
 import { LAUNCH } from "./paths";
 import { SAMPLE } from "./demo/sample";
+import { claudeCodeNote } from "./providers/claudecode";
 import { deleteConversation, listConversations, readConversation, saveConversation, seedDemoSample } from "./store";
 import type { BaseVersion } from "./store";
 
@@ -37,7 +40,10 @@ const health: Health = {
   handoff: { opencode: OPENCODE_TARGET },
   mcp: { url: `http://127.0.0.1:${PORT}${MCP_PATH}` },
   agents: { opencode: AGENT_TARGET, "claude-code": CLAUDE_TARGET },
+  folderExample: join(homedir(), "my-project"),
 };
+const claudeNote = claudeCodeNote();
+if (claudeNote !== undefined) health.claudeCode = claudeNote;
 if (SAMPLE !== null) health.demo = { suggestedPrompt: SAMPLE.conversation.threads[0]!.turns[0]!.prompt };
 
 // Every API route answers only this machine (see refuseNonLocal): a page of another site can neither

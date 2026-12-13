@@ -1,0 +1,55 @@
+# The standing check for every pull request: prompt-tree installs, builds and runs the way a person
+# runs it on Linux, macOS and Windows. No secrets, no model keys, no real Claude Code: a fake `claude`
+# (tools/ci/fake-claude.cjs) stands in for it, and the app runs in demo mode or against the fake.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.os }}, Node 22
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+      - name: pnpm typecheck
+        run: pnpm typecheck
+      - name: pnpm build
+        run: pnpm build
+      - name: Cache the Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~/AppData/Local/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install chromium --only-shell
+      - name: Packaged command (npx, demo mode, pnpm e2e, data folder, stop)
+        run: node tools/ci/check-package.mjs
+      - name: Claude Code provider, project runs, hand-off commands (fake claude)
+        run: node tools/ci/check-claude-code.mjs

@@ -10,11 +10,15 @@ import { isAbsolute, join } from "node:path";
 import type { FileHandoffResult, OpencodeHandoffMode, OpencodeHandoffResult, OpencodeTarget } from "../shared/api";
 import { MODE } from "./model";
 import { OPENCODE_URL, startAgentSession } from "./providers/opencode";
+import { claudeHandoffPrompt, currentSystem, inFolder, quoteArg, shellOf } from "./shell";
+
+// The shell of the commands shown to the person: PowerShell on Windows, bash or zsh elsewhere.
+export const SHELL = shellOf(currentSystem(false));
 
 const FOLDER = ".prompt-tree";
 
 // Above this many bytes the document is not passed on the command line: one argument is limited to
-// 128 KiB on Linux, so the command asks Claude Code to read the file instead.
+// 128 KiB on Linux, so the command asks Claude Code to read the file instead (see claudeHandoffPrompt).
 const ARGUMENT_LIMIT = 100_000;
 
 export const OPENCODE_TARGET: OpencodeTarget =
@@ -30,7 +34,8 @@ type Folder = { kind: "ok"; path: string } | { kind: "refused"; reason: string }
 export async function projectFolder(typed: string): Promise<Folder> {
   const trimmed = typed.trim();
   if (trimmed === "") return { kind: "refused", reason: "Type the project folder first." };
-  const expanded = trimmed === "~" ? homedir() : trimmed.startsWith("~/") ? join(homedir(), trimmed.slice(2)) : trimmed;
+  // `~/` (and `~\` on Windows, where both separators work) is the home folder.
+  const expanded = trimmed === "~" ? homedir() : /^~[/\\]/.test(trimmed) && (trimmed[1] === "/" || process.platform === "win32") ? join(homedir(), trimmed.slice(2)) : trimmed;
   if (!isAbsolute(expanded)) return { kind: "refused", reason: `Type the full path of the folder, for example ${join(homedir(), "my-project")}.` };
   const info = await stat(expanded).catch(() => null);
   if (info === null) return { kind: "refused", reason: `The folder ${expanded} does not exist.` };
@@ -38,9 +43,14 @@ export async function projectFolder(typed: string): Promise<Folder> {
   return { kind: "ok", path: await realpath(expanded) };
 }
 
-// A path for a shell command: as it is when it is plain, otherwise in single quotes.
-export function shellQuote(path: string): string {
-  return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
+// One argument of a command shown to the person, quoted for their shell.
+export function shellQuote(value: string): string {
+  return quoteArg(SHELL, value);
+}
+
+// A command that runs `command` in `folder`, in the person's shell.
+export function commandInFolder(folder: string, command: string): string {
+  return inFolder(SHELL, folder, command);
 }
 
 function stamp(date: Date): string {
@@ -98,16 +108,14 @@ export async function writeHandoffFile(typedFolder: string, text: string, addToG
     return { kind: "refused", status: 400, error: `Could not write the file: ${(err as Error).message}` };
   }
   const ignored = await gitignore(folder.path, addToGitignore).catch(() => "missing" as const);
-  const prompt = Buffer.byteLength(text, "utf8") <= ARGUMENT_LIMIT
-    ? `"$(cat ${relativePath})"`
-    : `"Read ${relativePath} and follow the instruction at its top."`;
+  const prompt = claudeHandoffPrompt(SHELL, relativePath, Buffer.byteLength(text, "utf8"), ARGUMENT_LIMIT);
   return {
     kind: "done",
     result: {
       path: join(folder.path, relativePath),
       relativePath,
       directory: folder.path,
-      command: `cd ${shellQuote(folder.path)} && claude ${prompt}`,
+      command: commandInFolder(folder.path, `claude ${prompt}`),
       gitignore: ignored,
     },
   };
@@ -126,7 +134,7 @@ export async function sendToOpencode(typedFolder: string, text: string, mode: Op
         title: session.title,
         directory: session.directory,
         mode,
-        command: `opencode --server ${OPENCODE_TARGET.url} --session ${session.id} ${shellQuote(session.directory)}`,
+        command: `opencode --server ${shellQuote(OPENCODE_TARGET.url)} --session ${shellQuote(session.id)} ${shellQuote(session.directory)}`,
       },
     };
   } catch (err) {

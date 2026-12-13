@@ -14,7 +14,7 @@
 // app notices by itself does.
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WAIT_GRACE_MS } from "../shared/api";
 import type { AgentPresence, AskedBy, Conversation, DecisionSend, Exploration, ExplorationStatus } from "../shared/api";
@@ -22,7 +22,7 @@ import * as tree from "../src/tree";
 import { publishTreeEvent } from "./events";
 import { MODE } from "./model";
 import { DATA_ROOT } from "./paths";
-import { saveConversation, updateConversation, withLock } from "./store";
+import { saveConversation, updateConversation, withLock, writeFileAtomic } from "./store";
 
 const DIR = join(DATA_ROOT, MODE === "demo" ? "demo-explorations" : "explorations");
 const ID_PATTERN = /^[a-f0-9]{8}$/;
@@ -72,15 +72,7 @@ async function read(id: string): Promise<Stored | null> {
 
 async function write(stored: Stored): Promise<void> {
   await mkdir(DIR, { recursive: true });
-  const target = filePath(stored.id);
-  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, JSON.stringify(stored), "utf8");
-  try {
-    await rename(temp, target);
-  } catch (err) {
-    await rm(temp, { force: true });
-    throw err;
-  }
+  await writeFileAtomic(filePath(stored.id), JSON.stringify(stored));
 }
 
 // Changes to one exploration run one after another, under the store's lock (its own key).

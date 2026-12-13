@@ -23,7 +23,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Usage } from "../../shared/api";
+import type { ClaudeCodeNote, Usage } from "../../shared/api";
 import { findClaude, spawnClaude, type ClaudeCommand } from "./claudecommand";
 import type { AnswerEnd, OnText, Provider, ProviderRequest } from "./common";
 import { transcriptPrompt } from "./opencode";
@@ -45,10 +45,14 @@ const PLAIN_LIMITS = ["--tools", "", "--strict-mcp-config", "--setting-sources",
 //            reports is what the person pays), false for a Claude plan (the reported cost is only
 //            an estimate at API prices, so prompt-tree shows none). `projectsDir` is where Claude
 //            Code keeps session transcripts.
-// not_found: no `claude` command on the PATH (or turned off).
+// not_checked: not looked for (demo mode started from the repo never looks).
+// off:       turned off with PROMPT_TREE_CLAUDE_CODE=off.
+// not_found: no `claude` command on the PATH.
 // logged_out / failed: the command is there but cannot answer; `reason` says what to do.
 export type ClaudeCodeStatus =
   | { kind: "ready"; billed: boolean; projectsDir: string; models: string[] }
+  | { kind: "not_checked"; reason: string }
+  | { kind: "off"; reason: string }
   | { kind: "not_found"; reason: string }
   | { kind: "logged_out"; reason: string }
   | { kind: "failed"; reason: string };
@@ -135,10 +139,10 @@ async function listModels(): Promise<string[]> {
 }
 
 async function findStatus(): Promise<ClaudeCodeStatus> {
-  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return { kind: "not_found", reason: "Claude Code is turned off with PROMPT_TREE_CLAUDE_CODE=off." };
+  if (process.env.PROMPT_TREE_CLAUDE_CODE === "off") return { kind: "off", reason: "Claude Code is turned off with PROMPT_TREE_CLAUDE_CODE=off." };
   mkdirSync(PLAIN_DIR, { recursive: true });
   CLAUDE = findClaude();
-  if (CLAUDE.kind === "missing") return { kind: "not_found", reason: CLAUDE.reason };
+  if (CLAUDE.kind === "missing") return { kind: "not_found", reason: "Claude Code was not found. Install it and run claude once to log in, then restart prompt-tree." };
   if (CLAUDE.kind === "unusable") return { kind: "failed", reason: CLAUDE.reason };
   let status: { code: number | null; stdout: string };
   try {
@@ -152,14 +156,35 @@ async function findStatus(): Promise<ClaudeCodeStatus> {
   } catch {
     return { kind: "failed", reason: "claude auth status did not print JSON. Update Claude Code (claude update)." };
   }
-  if (status.code !== 0 || !auth.loggedIn) return { kind: "logged_out", reason: "Claude Code is installed but not logged in. Run claude in a terminal and log in, then restart prompt-tree." };
+  if (status.code !== 0 || !auth.loggedIn) return { kind: "logged_out", reason: "Claude Code is not logged in. Run claude in a terminal and log in, then restart prompt-tree." };
   const projectsDir = auth.projectsDirectory ?? join(auth.configDirectory ?? join(homedir(), ".claude"), "projects");
   const billed = auth.authMethod === "api_key" || auth.authMethod === "api_key_helper";
   return { kind: "ready", billed, projectsDir, models: await listModels() };
 }
 
-// Found once by loadClaudeCode before the server starts; never looked for in demo mode.
-export let CLAUDE_CODE: ClaudeCodeStatus = { kind: "not_found", reason: "Demo mode does not use Claude Code." };
+// Found once, by the prompt-tree command's start check or by loadClaudeCode before the server starts,
+// whichever asks first; a start from the repo in demo mode never looks.
+export let CLAUDE_CODE: ClaudeCodeStatus = { kind: "not_checked", reason: "Demo mode does not use Claude Code." };
+let checking: Promise<ClaudeCodeStatus> | null = null;
+
+export function checkClaudeCode(): Promise<ClaudeCodeStatus> {
+  checking ??= findStatus().then((status) => (CLAUDE_CODE = status));
+  return checking;
+}
+
+// What the model picker says when Claude Code was looked for and cannot answer (see Health.claudeCode).
+export function claudeCodeNote(): ClaudeCodeNote | undefined {
+  switch (CLAUDE_CODE.kind) {
+    case "not_found":
+    case "logged_out":
+    case "failed":
+      return { kind: CLAUDE_CODE.kind, reason: CLAUDE_CODE.reason };
+    case "ready":
+    case "not_checked":
+    case "off":
+      return undefined;
+  }
+}
 
 // ---------- running one answer ----------
 
@@ -300,8 +325,8 @@ async function complete(modelName: string, request: ProviderRequest, onText: OnT
 }
 
 export async function loadClaudeCode(): Promise<Provider> {
-  CLAUDE_CODE = await findStatus();
-  if (CLAUDE_CODE.kind !== "ready" && CLAUDE_CODE.kind !== "not_found") console.warn(`Claude Code is off: ${CLAUDE_CODE.reason}`);
+  await checkClaudeCode();
+  if (CLAUDE_CODE.kind === "logged_out" || CLAUDE_CODE.kind === "failed") console.warn(`Claude Code is off: ${CLAUDE_CODE.reason}`);
   return {
     id: "claude-code",
     label: "Claude Code",

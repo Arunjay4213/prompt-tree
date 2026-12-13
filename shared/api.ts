@@ -254,7 +254,13 @@ export type Health = {
   handoff: { opencode: OpencodeTarget };
   mcp?: { url: string }; // the MCP endpoint coding agents connect to; absent from servers older than it
   agents?: { opencode: ProjectAgentTarget; "claude-code"?: ProjectAgentTarget }; // project conversations; absent from servers older than them
+  claudeCode?: ClaudeCodeNote; // only when Claude Code was looked for and cannot answer; the model picker shows the reason
+  folderExample?: string; // an example project folder in this system's form, for the folder boxes' placeholder
 };
+
+// Why the person's Claude Code cannot answer, in one line that says what to do.
+// not_found: no claude command. logged_out: installed, not logged in. failed: found but cannot be started.
+export type ClaudeCodeNote = { kind: "not_found" | "logged_out" | "failed"; reason: string };
 
 export type SaveConflict = { error: string; currentUpdatedAt: number | null };
 
