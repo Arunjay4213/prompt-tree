@@ -1742,6 +1742,12 @@ export function setAgentTool(conv: Conversation, turnId: string, line: AgentTool
 }
 
 
+// The session that carries a card's name after a move: the one of its last answered turn.
+export function cardAgentSession(conv: Conversation, threadId: string): string | null {
+  const turn = findThread(conv, threadId)?.turns.findLast((t) => t.agent?.sessionId);
+  return turn?.agent?.sessionId ?? null;
+}
+
 // The turn a working session starts from: the card's last answered turn that has an agent session.
 export function workSessionSource(conv: Conversation, threadId: string): { turn: Turn; sessionId: string; userMessageId: string } | null {
   const thread = findThread(conv, threadId);

@@ -1359,11 +1359,22 @@ export function toggleBranchesView(threadId: string) {
   writeOpen((c) => tree.setBranchesView(c, threadId, next));
 }
 
+// In a project conversation, the session of a card whose turns moved gets the card's new place as
+// its title, so the person's opencode session list matches the tree. A failed rename changes nothing
+// in the tree; the next fork is titled anyway.
+function renameMovedSession(conv: Conversation, threadId: string) {
+  if (!conv.project) return;
+  const sessionId = tree.cardAgentSession(conv, threadId);
+  if (sessionId === null) return;
+  api.renameAgentSession({ sessionId, title: tree.agentSessionTitle(conv, threadId) }).catch((err: unknown) => console.warn("Could not rename the agent session:", err));
+}
+
 export function splitOff(threadId: string, turnId: string) {
   const conv = openConversationNow();
   if (!conv) return;
   const result = tree.splitOff(conv, threadId, turnId, Date.now());
   writeConversation(conv.id, () => result.conv);
+  renameMovedSession(result.conv, result.threadId);
   selectThread(result.threadId);
   requestView(result.threadId, "reveal");
 }
@@ -1373,6 +1384,7 @@ export function mergeIntoParent(threadId: string) {
   if (!conv) return;
   const result = tree.mergeIntoParent(conv, threadId);
   writeConversation(conv.id, () => result.conv);
+  renameMovedSession(result.conv, result.threadId);
   // The merged card's draft joins the parent's: the parent's text, an empty line, then the child's.
   const draft = get().drafts[threadId] ?? "";
   if (result.threadId !== threadId) {

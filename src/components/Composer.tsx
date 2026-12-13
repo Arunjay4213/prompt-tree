@@ -152,7 +152,7 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
     return () => observer.disconnect();
   }, []);
   // The level belongs to one layout (row width and buttons); a new layout starts again from 0.
-  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}|${compact}|${several.length}`;
+  const layoutKey = `${rowWidth}|${mode}|${canAskEach}|${eachFirst}|${pickerShown}|${options.length}|${splitting}|${compact}|${several.length}|${project}`;
   const [fitted, setFitted] = useState<{ key: string; squeeze: Squeeze }>({ key: "", squeeze: 0 });
   const squeeze: Squeeze = fitted.key === layoutKey ? fitted.squeeze : 0;
   useLayoutEffect(() => {
@@ -160,9 +160,13 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
     const right = rightRef.current;
     if (!row || !right) return;
     // The picker keeps its full name (up to 40% of the row) until every key hint is gone; only then
-    // may it shrink to its minimum.
+    // may it shrink to its minimum. A tied conversation also shows its folder chip, so the folder
+    // name and the model name share up to 62% of the row.
     const name = row.querySelector<HTMLElement>('[data-testid="model-picker"] span');
-    const natural = name ? Math.min(name.scrollWidth + 37, row.clientWidth * 0.4) : 0;
+    const folder = row.querySelector<HTMLElement>('[data-testid="project-badge"] [data-folder-name]');
+    const natural = name
+      ? Math.min(name.scrollWidth + 37 + (folder ? Math.min(folder.scrollWidth, 200) + 42 : 0), row.clientWidth * (folder ? 0.62 : 0.4))
+      : 0;
     // The splitting label is read in full: the buttons give up their hints and size for it first.
     const status = row.querySelector<HTMLElement>('[data-testid="composer-splitting"] .truncate');
     const leftNeed = status
@@ -227,19 +231,19 @@ export const Composer = memo(function Composer({ threadId }: { threadId: string 
           />
         </div>
         {compact && pickerShown && mode !== "splitting" && (
-          <div className="mt-2 flex min-w-0">
+          <div data-answerer-room className="mt-2 flex min-w-0">
             <Answerer several className="-ml-2 max-w-full" />
           </div>
         )}
         <div ref={rowRef} className={`@container flex items-center gap-3 ${compact && pickerShown ? "mt-2" : "mt-3"}`}>
-          <div className="flex min-w-0 flex-1 items-center">
+          <div data-answerer-room className="flex min-w-0 flex-1 items-center">
             {mode === "splitting" ? (
               <span data-testid="composer-splitting" className="label-sm flex min-w-0 items-center gap-2 text-fg">
                 <LiveDot />
                 <span className="truncate">Splitting across {options.length} options</span>
               </span>
             ) : (
-              pickerShown && !compact && <Answerer several className="-ml-2 max-w-[min(100%,40cqw)]" />
+              pickerShown && !compact && <Answerer several className={`-ml-2 ${project ? "max-w-[min(100%,62cqw)]" : "max-w-[min(100%,40cqw)]"}`} />
             )}
           </div>
           <div ref={rightRef} className="flex shrink-0 items-center gap-2">

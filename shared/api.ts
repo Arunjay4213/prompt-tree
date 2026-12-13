@@ -376,6 +376,7 @@ export const WAIT_GRACE_MS = 15_000;
 // POST /api/project/check   body: ProjectCheckRequest -> ProjectCheckResult
 // POST /api/agent/answer    body: AgentAnswerRequest  -> text/event-stream of AgentStreamEvent
 // POST /api/agent/work      body: WorkSessionRequest  -> WorkSessionResult
+// POST /api/agent/rename    body: AgentRenameRequest  -> { ok: true }
 //
 // A conversation can be tied to a project folder. Its turns are then answered by a coding agent
 // (opencode) that works in that folder with read-only tools: read, glob and grep are allowed,
@@ -453,3 +454,7 @@ export type AgentStreamEvent =
 // only, and send it `text` (the hand-off document). The planning sessions keep their rules.
 export type WorkSessionRequest = { directory: string; sessionId: string; userMessageId: string; title: string; text: string };
 export type WorkSessionResult = { sessionId: string; title: string; directory: string; command: string };
+
+// POST /api/agent/rename body: AgentRenameRequest -> { ok: true }. After a card moved (split off,
+// merge into its parent), the session of its last answered turn gets the card's new title.
+export type AgentRenameRequest = { sessionId: string; title: string };

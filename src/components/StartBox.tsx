@@ -80,7 +80,7 @@ export function StartBox() {
               </button>
             )}
           </div>
-          <div className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
+          <div data-answerer-room className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
             <div className="flex min-w-0 items-center gap-3">
               <Answerer labelled several className="-ml-2 max-w-[260px]" />
               {!compact && <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>}

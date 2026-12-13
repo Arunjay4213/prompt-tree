@@ -10,7 +10,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { CONVERSATION_ID_PATTERN } from "../shared/api";
 import type { AgentAnswerRequest, AgentStreamEvent, CompleteRequest, Health, SaveConflict, StreamEvent } from "../shared/api";
-import { AGENT_TARGET, agentAnswer, startWorkSession } from "./agent";
+import { AGENT_TARGET, agentAnswer, renameSession, startWorkSession } from "./agent";
 import { treeEvents } from "./events";
 import { endExploration, listExplorations, sendDecision } from "./explorations";
 import type { Changed } from "./explorations";
@@ -212,6 +212,13 @@ app.post("/api/agent/work", handoffLimit, async (c) => {
   if (typeof sessionId !== "string" || typeof userMessageId !== "string" || typeof title !== "string") return badRequest(c, "sessionId, userMessageId and title must be strings.");
   const outcome = await startWorkSession(directory, sessionId, userMessageId, title, text);
   return outcome.kind === "done" ? c.json(outcome.result) : c.json({ error: outcome.error }, outcome.status);
+});
+
+app.post("/api/agent/rename", async (c) => {
+  const body = (await c.req.json().catch(() => undefined)) as { sessionId?: unknown; title?: unknown } | undefined;
+  if (typeof body?.sessionId !== "string" || typeof body.title !== "string" || body.title.trim() === "") return badRequest(c, "sessionId and title must be non-empty strings.");
+  const outcome = await renameSession(body.sessionId, body.title);
+  return outcome.kind === "done" ? c.json({ ok: true }) : c.json({ error: outcome.error }, outcome.status);
 });
 
 // ---------- Coding agents ask the tree (MCP) ----------

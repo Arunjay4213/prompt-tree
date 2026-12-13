@@ -18,6 +18,12 @@ import { addStepUsage, call, readEvents, transcriptPrompt, type OpencodeEvent } 
 import { demoAgentAnswer } from "./demo/agent";
 
 // The read-only rules of every planning session. The last matching rule wins.
+// Outside the project folder: opencode's build agent allows its own temp folder (/tmp/opencode, its
+// prompt calls it "approved for external access"), but these session rules come after the agent's,
+// so the first rule already refuses it. The last rule says so explicitly and stays last, so no
+// allow added above it can open another folder. A glob or grep pattern that names an outside path
+// ("/tmp/x/*", "../x/*") passes the check, because only the search folder is checked, but it can
+// find nothing: opencode applies the pattern to files under the search folder, the project folder.
 export const READ_ONLY_RULES = [
   { action: "*", resource: "*", effect: "deny" },
   { action: "read", resource: "*", effect: "allow" },
@@ -25,6 +31,7 @@ export const READ_ONLY_RULES = [
   { action: "grep", resource: "*", effect: "allow" },
   { action: "read", resource: "*.env", effect: "deny" },
   { action: "read", resource: "*.env.*", effect: "deny" },
+  { action: "external_directory", resource: "*", effect: "deny" },
 ];
 
 const OPENCODE_MODELS = MODELS.filter((model) => model.provider === "opencode").map((model) => model.id);
@@ -314,6 +321,19 @@ export const WORK_PREFACE =
   "This is now a working session. The read-only limits of the planning conversation above are lifted: you can now edit and create files and run commands in this project with your normal tools. Carry out the plan below.";
 
 export type WorkOutcome = { kind: "done"; result: WorkSessionResult } | { kind: "refused"; status: 400 | 502; error: string };
+
+// Moving a card (split off, merge into its parent) changes its place, so the session of its last
+// answered turn gets the card's new title. One PATCH; in demo mode there is no session to rename.
+export async function renameSession(sessionId: string, title: string): Promise<{ kind: "done" } | { kind: "refused"; status: 400 | 502; error: string }> {
+  if (AGENT_TARGET.kind === "demo") return { kind: "done" };
+  if (AGENT_TARGET.kind !== "ready") return { kind: "refused", status: 400, error: `opencode is not configured. ${AGENT_TARGET.reason}` };
+  try {
+    await call(`/api/session/${encodeURIComponent(sessionId)}`, { method: "PATCH", signal: AbortSignal.timeout(10000), body: { title } });
+    return { kind: "done" };
+  } catch (err) {
+    return { kind: "refused", status: 502, error: `opencode did not rename the session: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
 
 // Forks the planning session at the given turn, lifts the read-only rules on the fork only, and sends
 // it the plan. The agent starts working at once; the person follows it in opencode.

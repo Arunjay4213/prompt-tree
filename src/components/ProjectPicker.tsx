@@ -3,6 +3,7 @@
 // folder (the dialog below). It shows only when a coding agent is set up, or in demo mode.
 
 import * as Dialog from "@radix-ui/react-dialog";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FolderCode, FolderPlus } from "lucide-react";
 import type { State } from "../store";
 import {
@@ -60,22 +61,77 @@ export function Answerer({ className = "", labelled = false, several = false }: 
       </span>
     );
   }
+  return <TiedAnswerer className={className} labelled={labelled} directory={project.directory} />;
+}
+
+// How the folder chip of a tied conversation shows.
+// full: the folder icon and the folder name.
+// icon: the icon only (the name is in its tooltip), because the row is too narrow for the name and
+//       the model name both: the folder name gives way before the model name is cut.
+type FolderChip = "full" | "icon";
+
+// The widths around the names: chip padding, icon and gap (42), the gap between chip and picker (4),
+// the picker's padding, chevron and gap (37).
+const CHIP_FRAME = 42;
+const PICKER_FRAME = 41;
+
+// The smallest px limit in a computed max-width ("260px", "min(100%, 288.3px)"), or Infinity.
+function pxLimit(maxWidth: string): number {
+  const values = [...maxWidth.matchAll(/([\d.]+)px/g)].map((m) => Number(m[1]));
+  return values.length > 0 ? Math.min(...values) : Infinity;
+}
+
+function TiedAnswerer({ className, labelled, directory }: { className: string; labelled: boolean; directory: string }) {
+  const root = useRef<HTMLSpanElement>(null);
+  const [chip, setChip] = useState<FolderChip>("full");
+  // The room is the row the parent marks with data-answerer-room (its width does not depend on the
+  // chip), or the parent. A change of its width renders again, so the choice below is made again.
+  const [, setRoomWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = root.current;
+    const room = el?.closest<HTMLElement>("[data-answerer-room]") ?? el?.parentElement;
+    if (!room) return;
+    const observer = new ResizeObserver(() => setRoomWidth(room.clientWidth));
+    observer.observe(room);
+    return () => observer.disconnect();
+  }, []);
+  // Made from the names' natural widths and the room, never from the chip itself, so it settles at
+  // once and is made again on every render (the composer's buttons give up room around it first).
+  useLayoutEffect(() => {
+    const el = root.current;
+    const room = el?.closest<HTMLElement>("[data-answerer-room]") ?? el?.parentElement;
+    const name = el?.querySelector<HTMLElement>('[data-testid="model-picker"] span');
+    const folder = el?.querySelector<HTMLElement>('[data-testid="project-badge"] [data-folder-name]');
+    const label = el?.querySelector<HTMLElement>("[data-read-only]");
+    if (!el || !room || !folder) return;
+    const need = Math.min(folder.scrollWidth, 200) + CHIP_FRAME + (label ? label.scrollWidth + 6 : 0) + (name ? name.scrollWidth + PICKER_FRAME : 0);
+    const available = Math.min(room.clientWidth, pxLimit(getComputedStyle(el).maxWidth));
+    const next: FolderChip = need <= available ? "full" : "icon";
+    if (next !== chip) setChip(next);
+  });
+  const shown = folderName(directory);
   return (
-    <span className={`flex min-w-0 items-center gap-1 ${className}`}>
-      <Tip content={`opencode answers in ${project.directory}. It can read and search the files there and cannot change them. Click to see or change the folder.`}>
+    <span ref={root} data-testid="answerer" data-chip={chip} className={`flex min-w-0 items-center gap-1 ${className}`}>
+      <Tip content={`opencode answers in ${directory}. It can read and search the files there and cannot change them. Click to see or change the folder.`}>
         <button
           type="button"
           data-testid="project-badge"
           onClick={openProjectDialog}
-          className="inline-flex h-[30px] min-w-[64px] shrink items-center gap-1.5 rounded-cell px-2 text-[13px] font-medium text-fg transition-colors duration-150 ease-out-expo hover:bg-surface"
+          className="inline-flex h-[30px] min-w-0 shrink-0 items-center gap-1.5 rounded-cell px-2 text-[13px] font-medium text-fg transition-colors duration-150 ease-out-expo hover:bg-surface"
         >
           <FolderCode {...ICON} className="shrink-0 text-muted" />
-          <span className="min-w-0 truncate">{folderName(project.directory)}</span>
-          {labelled && <span className="label-sm shrink-0 text-muted">read-only</span>}
+          {/* In icon state the name stays for screen readers and for the composer's width measure. */}
+          <span data-folder-name className={chip === "full" ? "max-w-[200px] min-w-0 truncate" : "sr-only"}>
+            {shown}
+          </span>
+          {labelled && (
+            <span data-read-only className={chip === "full" ? "label-sm shrink-0 text-muted" : "sr-only"}>
+              read-only
+            </span>
+          )}
         </button>
       </Tip>
-      {/* The model name gives way first, so the folder name stays readable. */}
-      <span className="flex min-w-0 shrink-[4]">
+      <span className="flex min-w-[72px] shrink">
         <ModelPicker scope="agent" className="max-w-full" />
       </span>
       <ProjectDialog />

@@ -14,6 +14,7 @@ import type {
   ProjectCheckResult,
   SaveConflict,
   StreamEvent,
+  AgentRenameRequest,
   WorkSessionRequest,
   WorkSessionResult,
 } from "../shared/api";
@@ -151,4 +152,8 @@ export function checkProject(directory: string): Promise<ProjectCheckResult> {
 
 export function startWorkSession(request: WorkSessionRequest): Promise<WorkSessionResult> {
   return postJson<WorkSessionResult>("/api/agent/work", request);
+}
+
+export function renameAgentSession(request: AgentRenameRequest): Promise<{ ok: true }> {
+  return postJson<{ ok: true }>("/api/agent/rename", request);
 }
