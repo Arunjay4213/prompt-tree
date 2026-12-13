@@ -15,12 +15,16 @@ const work = mkdtempSync(join(tmpdir(), "pt ci package "));
 const install = join(work, "empty folder");
 mkdirSync(install);
 
+// npm is npm.cmd on Windows, which only runs through a shell; the shell splits arguments at spaces, so
+// each one is quoted there (the folders here have spaces in their names).
+const npm = (args, cwd) => spawnSync("npm", WINDOWS ? args.map((a) => `"${a}"`) : args, { cwd, encoding: "utf8", shell: WINDOWS });
+
 // 1. Pack and install the tarball into an empty folder.
-const packed = spawnSync("npm", ["pack", "--ignore-scripts", "--pack-destination", work], { cwd: ROOT, encoding: "utf8", shell: WINDOWS });
+const packed = npm(["pack", "--ignore-scripts", "--pack-destination", work], ROOT);
 must(packed.status === 0, "npm pack", packed.stderr);
 const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
 must(Boolean(tarball), "the tarball exists");
-const installed = spawnSync("npm", ["install", "--no-audit", "--no-fund", join(work, tarball)], { cwd: install, encoding: "utf8", shell: WINDOWS });
+const installed = npm(["install", "--no-audit", "--no-fund", join(work, tarball)], install);
 must(installed.status === 0, "npm install of the tarball into an empty folder", installed.stderr);
 const deps = readdirSync(join(install, "node_modules")).filter((name) => !name.startsWith("."));
 check(deps.length === 1 && deps[0] === "prompt-tree-app", "the package installs nothing else", deps.join(", "));
