@@ -12,6 +12,7 @@ import {
   setOutputInstruction,
   splitIntoPoints,
   startSelecting,
+  startWorkFromOutput,
   stopCombine,
   useStore,
 } from "../store";
@@ -80,6 +81,20 @@ export function OutputPanel() {
 // Starts select mode with the output included, so the cards picked on the canvas go along with it.
 function SendToAgentButton() {
   const layout = useLayout();
+  const project = useStore((s) => selectOpenConversation(s)?.project !== undefined);
+  if (project) {
+    return (
+      <Button
+        size="sm"
+        icon={SquareTerminal}
+        data-testid="output-work-session"
+        tip="Opens the hand-off with the output. You pick the session and read what it allows before anything starts."
+        onClick={startWorkFromOutput}
+      >
+        Start working session
+      </Button>
+    );
+  }
   return (
     <Button
       size="sm"

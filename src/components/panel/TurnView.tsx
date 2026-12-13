@@ -25,6 +25,7 @@ import * as tree from "../../tree";
 import { Markdown, useStreamText } from "../Markdown";
 import { MenuItem, MoreMenu } from "../Menu";
 import { Button, ICON, IconButton, LabelSm, LiveDot, Skeleton, Tag, Tip } from "../ui";
+import { AgentActivity } from "./AgentActivity";
 
 // What a turn needs from the rest of the conversation, as plain values, so the turn re-renders
 // only when one of them changes (not on every streamed chunk of another turn).
@@ -162,6 +163,7 @@ export const TurnView = memo(function TurnView({
         </AnswerLabelRow>
 
         <div className="mt-1">
+          {turn.agent && <AgentActivity agent={turn.agent} live={inFlight} />}
           {turn.status === "waiting" && <WaitingLines />}
           {turn.status === "failed" && <FailedBox message={turn.error} turnId={turn.id} retry={facts.retry} remove={facts.remove} />}
           {hasAnswer && turn.status !== "failed" && (

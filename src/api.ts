@@ -1,6 +1,8 @@
 // Fetch helpers for the JSON routes and a streaming reader for POST /api/complete.
 
 import type {
+  AgentAnswerRequest,
+  AgentStreamEvent,
   CompleteRequest,
   Conversation,
   ConversationSummary,
@@ -9,8 +11,12 @@ import type {
   Health,
   OpencodeHandoffRequest,
   OpencodeHandoffResult,
+  ProjectCheckResult,
   SaveConflict,
   StreamEvent,
+  AgentRenameRequest,
+  WorkSessionRequest,
+  WorkSessionResult,
 } from "../shared/api";
 
 async function readError(res: Response): Promise<string> {
@@ -82,12 +88,17 @@ export async function deleteConversation(id: string): Promise<void> {
 // Streams POST /api/complete. EventSource cannot POST, so this reads the body directly.
 // Every SSE event is one `data: <json>` line; a network chunk may end in the middle of a line.
 // Resolves when the stream ends. Rejects on HTTP errors, network errors, and abort.
-export async function streamComplete(
-  request: CompleteRequest,
-  signal: AbortSignal,
-  onEvent: (event: StreamEvent) => void,
-): Promise<void> {
-  const res = await fetch("/api/complete", {
+export function streamComplete(request: CompleteRequest, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<void> {
+  return streamEvents("/api/complete", request, signal, onEvent);
+}
+
+// The same for POST /api/agent/answer (a project conversation's turn).
+export function streamAgentAnswer(request: AgentAnswerRequest, signal: AbortSignal, onEvent: (event: AgentStreamEvent) => void): Promise<void> {
+  return streamEvents("/api/agent/answer", request, signal, onEvent);
+}
+
+async function streamEvents<E>(path: string, request: unknown, signal: AbortSignal, onEvent: (event: E) => void): Promise<void> {
+  const res = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
@@ -102,7 +113,7 @@ export async function streamComplete(
     if (!trimmed.startsWith("data:")) return;
     const payload = trimmed.slice(5).trimStart();
     if (!payload) return;
-    onEvent(JSON.parse(payload) as StreamEvent);
+    onEvent(JSON.parse(payload) as E);
   };
   for (;;) {
     const { done, value } = await reader.read();
@@ -133,4 +144,16 @@ export function handoffToOpencode(request: OpencodeHandoffRequest): Promise<Open
 
 export function handoffToFile(request: FileHandoffRequest): Promise<FileHandoffResult> {
   return postJson<FileHandoffResult>("/api/handoff/file", request);
+}
+
+export function checkProject(directory: string): Promise<ProjectCheckResult> {
+  return postJson<ProjectCheckResult>("/api/project/check", { directory });
+}
+
+export function startWorkSession(request: WorkSessionRequest): Promise<WorkSessionResult> {
+  return postJson<WorkSessionResult>("/api/agent/work", request);
+}
+
+export function renameAgentSession(request: AgentRenameRequest): Promise<{ ok: true }> {
+  return postJson<{ ok: true }>("/api/agent/rename", request);
 }

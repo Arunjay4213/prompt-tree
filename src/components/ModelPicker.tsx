@@ -1,8 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown } from "lucide-react";
 import { useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { ModelInfo } from "../../shared/api";
-import { chooseCombineModel, chooseModel, selectModels, toggleModelTicked, useCombineModel, useStore } from "../store";
+import { chooseCombineModel, chooseModel, selectAgentModels, selectModels, toggleModelTicked, useCombineModel, useStore } from "../store";
 import { modelName } from "../text";
 import { MENU_CONTENT } from "./Menu";
 import { ICON, Tip } from "./ui";
@@ -22,8 +23,19 @@ const ROW = "flex h-[34px] cursor-pointer items-center gap-2 rounded-cell px-2 t
 // several: the composer's and the start box's picker, where more than one model can be ticked (the
 // box on a row, or Space). A click on a row's name still picks only that model.
 // combine: the Output tab's picker, which picks the model for Combine only and leaves the ticks alone.
-export function ModelPicker({ className = "", several = false, combine = false }: { className?: string; several?: boolean; combine?: boolean }) {
-  const models = useStore(selectModels);
+// scope "agent": only the models that answer project conversations (the coding agent's).
+export function ModelPicker({
+  className = "",
+  several = false,
+  combine = false,
+  scope = "all",
+}: {
+  className?: string;
+  several?: boolean;
+  combine?: boolean;
+  scope?: "all" | "agent";
+}) {
+  const models = useStore(useShallow(scope === "agent" ? selectAgentModels : selectModels));
   const choice = useStore((s) => s.modelChoice);
   const combineChoice = useCombineModel((s) => s.combine);
   // Whether the pointer went down on a row's box: then the row ticks instead of picking.

@@ -13,7 +13,7 @@ import {
   toggleCardView,
   useStore,
 } from "../../store";
-import { dollars, shortTokens } from "../../compare";
+import { shortTokens, shownCost } from "../../compare";
 import { plural } from "../../text";
 import * as tree from "../../tree";
 import { MenuItem, MoreMenu } from "../Menu";
@@ -110,8 +110,7 @@ export const ThreadHeader = memo(function ThreadHeader({
           ) : (
             <GenerationPicker generations={generations} inView={inView} onChoose={onChoose} />
           )}
-          <CardTokens facts={facts} />
-          <ContextButton threadId={threadId} />
+          <ContextButton threadId={threadId} usage={cardUsageText(facts)} />
         </div>
         <TitleRow key={threadId} threadId={threadId} facts={facts} />
         {!facts.isRoot && <DecisionRow threadId={threadId} facts={facts} />}
@@ -263,20 +262,15 @@ function TitleRow({ threadId, facts }: { threadId: string; facts: HeaderFacts })
   );
 }
 
-// What the card's own answers used, summed, as a quiet label at the right of the header's first row.
-// Shown only when the provider reported usage for at least one answer.
-function CardTokens({ facts }: { facts: HeaderFacts }) {
+// What the card's own answers used, summed, for the Context button's tooltip (the header's first
+// row keeps its room for the card name). Null when the provider reported no usage for any answer.
+function cardUsageText(facts: HeaderFacts): string | null {
   if (facts.usageCounted === 0) return null;
   const total = facts.tokensIn + facts.tokensOut;
   const partial = facts.usageCounted < facts.usageAnswers ? ` The provider reported usage for ${facts.usageCounted} of ${facts.usageAnswers} answers.` : "";
-  const cost = facts.costUsd !== null ? ` Cost reported by the provider: ${dollars(facts.costUsd)}.` : " No price is known for this model, so no cost is shown.";
-  return (
-    <Tip content={`This card's answers: ${facts.tokensIn.toLocaleString("en-US")} tokens in, ${facts.tokensOut.toLocaleString("en-US")} out.${partial}${cost}`}>
-      <span tabIndex={0} data-testid="card-tokens" className="label-sm num ml-auto shrink-0 pl-3 text-muted outline-none">
-        {shortTokens(total)} tokens used{facts.costUsd !== null ? ` · ${dollars(facts.costUsd)}` : ""}
-      </span>
-    </Tip>
-  );
+  const cost = shownCost(facts.costUsd);
+  const costText = cost !== null ? `, ${cost}` : "";
+  return `This card's answers used ${shortTokens(total)} tokens (${facts.tokensIn.toLocaleString("en-US")} in, ${facts.tokensOut.toLocaleString("en-US")} out)${costText}.${partial}`;
 }
 
 // For a branch: another branch from the same message, and the state switch (Open, Chosen,

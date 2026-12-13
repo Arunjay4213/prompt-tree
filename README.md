@@ -209,6 +209,33 @@ The switch "Only the picked cards' own messages" leaves out the turns above them
 The document goes only to your own disk and your own opencode server.
 Demo mode supports selecting, the preview, copy and save, and writing the Claude Code file; the opencode target shows how to set it up.
 
+### Plan with a coding agent in your project
+
+A conversation can be tied to a project folder, so a coding agent answers it from the project's files instead of a plain model answering from memory.
+Press Project folder on the start screen (or the folder button next to the model in the composer), type the folder, and press Tie to folder; the server checks that the folder exists.
+The composer then shows the folder's name, and every answer comes from opencode working in that folder.
+It needs `OPENCODE_URL` (and `OPENCODE_PASSWORD`) set to your `opencode serve`, as for Send to coding agent; the button shows only when opencode is set up, or in demo mode.
+
+- **Read-only**: the agent can read, list and search the project's files (opencode's `read`, `glob` and `grep` tools) and nothing else: no edits, no commands, no web, no files outside the folder, and no `.env` files.
+  This is a rule list on each opencode session (deny everything, then allow those three), not opencode's plan agent, which still lets the model run shell commands.
+- **What the agent did**: each answer lists the agent's tool calls as short lines while it works and after ("read src/tide.js", "searched for RETRY_LIMIT"), with refused calls in red, then the tokens and cost opencode reported.
+  The label over the answer says which agent and model answered and that it was read-only.
+- **Branches are sessions**: each card is an opencode session.
+  Continuing a card sends only your new message to its session.
+  A branch from an earlier message forks the session from just before the next message, so the branch has what the agent read and said up to that point and nothing after it, and the agent does not read the project again.
+  Two branches can answer at once.
+  Sessions are kept and show in your opencode session list, titled with the conversation's title and the card's place (`... - branch 1.2`).
+  If a session was deleted in opencode, the next answer starts a new session from the text of the path and says so.
+- **Context**: the agent's session is its context, so the context view lists the path as "In the agent's session" and does not offer Leave out.
+  The goal, a summary start and pins are sent with each new message, clearly marked.
+- **Start working session**: in a project conversation, Send to coding agent (and Start working session in the Output tab) has a Working session tab.
+  It forks the session of the card you choose, lifts the read-only rules on that fork only, and sends it the hand-off document with one line saying the limits are lifted; the agent then starts changing files in the folder.
+  The dialog says exactly that before anything runs, and nothing starts until you press the button.
+  It then shows the command that opens the session: `opencode --server <url> --session <id> <folder>`.
+  The planning sessions stay read-only.
+
+Demo mode has a recorded project conversation (a small sample project, recorded from opencode with its free model) and never connects to opencode: its questions replay what the agent did, other questions get a sample answer, and Start working session explains that demo mode cannot start one.
+
 ### Let a coding agent ask the tree (MCP)
 
 prompt-tree is also an MCP server, so a coding agent can read your trees and ask them side questions from the terminal.

@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { selectOpenConversation, sendFirstPrompt, setDraft, useStore } from "../store";
 import { modelName } from "../text";
 import { useLayout } from "./layout";
-import { ModelPicker } from "./ModelPicker";
+import { Answerer } from "./ProjectPicker";
 import { Button, ICON, Label, LabelSm } from "./ui";
 
 const STEPS = [
@@ -39,7 +39,8 @@ export function StartBox() {
     el.style.height = `${Math.min(el.scrollHeight, 264)}px`;
   }, [text]);
 
-  const several = useStore(useShallow((s) => (s.modelChoice.kind === "several" ? s.modelChoice.ids : NO_IDS)));
+  // A project conversation is answered by its coding agent alone, so ticks do not apply to it.
+  const several = useStore(useShallow((s) => (s.modelChoice.kind === "several" && !selectOpenConversation(s)?.project ? s.modelChoice.ids : NO_IDS)));
   const send = () => {
     if (!empty) sendFirstPrompt(text.trim());
   };
@@ -79,9 +80,9 @@ export function StartBox() {
               </button>
             )}
           </div>
-          <div className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
+          <div data-answerer-room className="flex items-center justify-between gap-4 border-t border-line-soft px-6 py-3">
             <div className="flex min-w-0 items-center gap-3">
-              <ModelPicker several className="-ml-2 max-w-[260px]" />
+              <Answerer labelled several className="-ml-2 max-w-[260px]" />
               {!compact && <LabelSm className="truncate">Enter to start · Shift+Enter new line</LabelSm>}
             </div>
             <Button

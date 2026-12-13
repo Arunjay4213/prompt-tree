@@ -53,7 +53,7 @@ You have no tools and no access to files, a shell or the web, so do not offer to
 type Agent = "prompt-tree" | "build";
 
 // The parts of opencode events this provider reads.
-type OpencodeEvent = {
+export type OpencodeEvent = {
   type: string;
   data?: {
     sessionID?: string;
@@ -67,7 +67,7 @@ type OpencodeEvent = {
 };
 
 // Calls the opencode API. Every failure becomes an Error with a message that is safe to show.
-async function call(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
+export async function call(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
@@ -92,7 +92,7 @@ async function call(path: string, init: { method?: string; body?: unknown; signa
 
 // Reads a server-sent event stream and yields each event's JSON data. A stream that breaks (opencode
 // stopped, network gone, or the browser aborted) simply ends; the caller decides what that means.
-async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<OpencodeEvent> {
+export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<OpencodeEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -158,7 +158,7 @@ async function readAnswer(events: AsyncGenerator<OpencodeEvent>, sessionID: stri
 
 // Input counts uncached input plus cache reads and writes (all of it was sent). Output is opencode's
 // output count as reported (its separate reasoning count is not added).
-function addStepUsage(sum: Usage | undefined, data: NonNullable<OpencodeEvent["data"]>): Usage | undefined {
+export function addStepUsage(sum: Usage | undefined, data: NonNullable<OpencodeEvent["data"]>): Usage | undefined {
   const tokens = data.tokens;
   if (!tokens) return sum;
   const input = (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);

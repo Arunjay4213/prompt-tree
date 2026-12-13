@@ -14,14 +14,15 @@ function shortCount(tokens: number): string {
 }
 
 // In the thread header's first row, at the right: opens the context view of the card.
-export function ContextButton({ threadId }: { threadId: string }) {
+// `usage`: what the card's own answers used, added to the tooltip when known.
+export function ContextButton({ threadId, usage = null }: { threadId: string; usage?: string | null }) {
   const tokens = useStore((s) => {
     const conv = selectOpenConversation(s);
     return conv ? tree.contextTokens(conv, threadId) : 0;
   });
   const long = tokens >= tree.LONG_CONTEXT_TOKENS;
   return (
-    <Tip content={`What the next message sends: about ${tokens.toLocaleString("en-US")} tokens. Click to see and change it.`}>
+    <Tip content={`What the next message sends: about ${tokens.toLocaleString("en-US")} tokens. Click to see and change it.${usage ? ` ${usage}` : ""}`}>
       <button
         type="button"
         data-testid="context-open"

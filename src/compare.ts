@@ -248,13 +248,23 @@ export function shortTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(2)}M`;
 }
 
-// A cost the provider reported, in dollars with enough digits to be seen: "$0.0042", "$1.25".
+// A cost the provider reported, in dollars with enough digits to be seen: "$1.25", "$0.042",
+// "$0.0042", "<$0.0001". Never called for a zero cost (shownCost).
 export function dollars(usd: number): string {
-  return usd >= 1 ? `$${usd.toFixed(2)}` : usd >= 0.01 ? `$${usd.toFixed(3)}` : `$${usd.toFixed(4)}`;
+  if (usd >= 1) return `$${usd.toFixed(2)}`;
+  if (usd >= 0.01) return `$${usd.toFixed(3)}`;
+  if (usd >= 0.0001) return `$${usd.toFixed(4)}`;
+  return "<$0.0001";
 }
 
-// One answer's usage as a short label: "1,234 IN · 567 OUT", with the cost when reported.
+// The cost to show, or null for none: no price known, or a reported cost of zero (a free model).
+export function shownCost(usd: number | null): string | null {
+  return usd === null || usd <= 0 ? null : dollars(usd);
+}
+
+// One answer's usage as a short label: "1,234 IN · 567 OUT", with the cost when it is not zero.
 export function usageLabel(usage: Usage): string {
-  const cost = usage.costUsd === null ? "" : ` · ${dollars(usage.costUsd)}`;
+  const shown = shownCost(usage.costUsd);
+  const cost = shown === null ? "" : ` · ${shown}`;
   return `${shortTokens(usage.inputTokens)} in · ${shortTokens(usage.outputTokens)} out${cost}`;
 }

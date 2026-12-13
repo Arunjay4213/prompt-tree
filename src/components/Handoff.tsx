@@ -27,6 +27,7 @@ import {
 import { copyText, downloadText, plural } from "../text";
 import * as tree from "../tree";
 import { Button, CheckRow, IconButton, Label, LabelSm } from "./ui";
+import { WorkSessionView, workSentText } from "./WorkSession";
 
 // The output switch's label, or the reason it cannot be used.
 function outputLabel(output: tree.HandoffOutput): { label: string; reason: string | null } {
@@ -94,7 +95,9 @@ export function HandoffBar() {
 
 // ---------- the dialog ----------
 
-type Tab = "opencode" | "claude" | "other";
+type Tab = "work" | "opencode" | "claude" | "other";
+// A project conversation offers "Working session" first.
+const WORK_TAB: { value: Tab; label: string } = { value: "work", label: "Working session" };
 const TABS: { value: Tab; label: string }[] = [
   { value: "opencode", label: "opencode" },
   { value: "claude", label: "Claude Code" },
@@ -104,7 +107,7 @@ const TABS: { value: Tab; label: string }[] = [
 function HandoffDialog({ conv, handoff }: { conv: Conversation; handoff: Exclude<HandoffState, { kind: "idle" }> }) {
   const open = handoff.kind !== "selecting";
   // Kept here, so going back from a failure shows the same agent and choices.
-  const [tab, setTab] = useState<Tab>("opencode");
+  const [tab, setTab] = useState<Tab>(conv.project ? "work" : "opencode");
   const [addToGitignore, setAddToGitignore] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && handoff.kind !== "sending" && closeComposer()}>
@@ -159,9 +162,15 @@ function Compose({
     <>
       <Dialog.Title className="text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">Send to coding agent</Dialog.Title>
       <Dialog.Description className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">
-        {pick.includeOutput && output.kind !== "none" ? "The output and " : ""}
-        {plural(cards, "picked card")}
-        {pick.cardTurns === "path" ? " with the messages on their path from the first question" : " with only their own messages"}, each tagged with its branch, then your constraints
+        {cards === 0 && pick.includeOutput && output.kind !== "none" ? (
+          "The output, each part tagged with its branch, then your constraints"
+        ) : (
+          <>
+            {pick.includeOutput && output.kind !== "none" ? "The output and " : ""}
+            {plural(cards, "picked card")}
+            {pick.cardTurns === "path" ? " with the messages on their path from the first question" : " with only their own messages"}, each tagged with its branch, then your constraints
+          </>
+        )}
         {tree.hasDecisions(conv) ? ", the decisions, rejected options and open questions" : ""}, and the task last.
       </Dialog.Description>
 
@@ -214,7 +223,7 @@ function Compose({
       <section className="mt-5">
         <Label>Agent</Label>
         <div role="tablist" aria-label="Agent" className="mt-2 flex w-fit max-w-full items-center rounded-cell border border-line p-[2px]">
-          {TABS.map((t) => (
+          {(conv.project ? [WORK_TAB, ...TABS] : TABS).map((t) => (
             <button
               key={t.value}
               type="button"
@@ -229,6 +238,7 @@ function Compose({
           ))}
         </div>
         <div className="mt-3">
+          {tab === "work" && conv.project && <WorkSessionView conv={conv} blocked={blocked} sending={sending} />}
           {tab === "opencode" && <OpencodeTargetView target={opencode} directory={directory} blocked={blocked} sending={sending} />}
           {tab === "claude" && (
             <>
@@ -435,6 +445,43 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function SentView({ sent }: { sent: HandoffResult }) {
+  if (sent.kind === "work") return <WorkSentView result={sent.result} />;
+  return <HandoffSentView sent={sent} />;
+}
+
+function WorkSentView({ result }: { result: Extract<HandoffResult, { kind: "work" }>["result"] }) {
+  const text = workSentText(result);
+  return (
+    <div data-testid="handoff-sent" data-sent-kind="work">
+      <div className="flex items-center gap-2">
+        <span className="dot shrink-0 bg-accent" aria-hidden />
+        <LabelSm className="text-fg">{text.label}</LabelSm>
+      </div>
+      <Dialog.Title className="mt-2 text-[18px] leading-[1.3] font-medium tracking-[-0.01em]">{text.title}</Dialog.Title>
+      <Dialog.Description className="mt-1 text-[14px] leading-[1.5] text-pretty text-muted">{text.description}</Dialog.Description>
+      <div className="mt-4 border-y border-line-soft">
+        <Field label="Session">{result.title}</Field>
+        <Field label="Id">
+          <span className="font-mono text-[12.5px]">{result.sessionId}</span>
+        </Field>
+        <Field label="Folder">
+          <span className="font-mono text-[12.5px]">{result.directory}</span>
+        </Field>
+      </div>
+      <div className="mt-4">
+        <Label>Open it in opencode</Label>
+        <CommandBox command={result.command} />
+      </div>
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
+        <Button variant="primary" data-testid="handoff-done" onClick={cancelHandoff}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function HandoffSentView({ sent }: { sent: Exclude<HandoffResult, { kind: "work" }> }) {
   const password = useStore((s) => s.health.kind === "ready" && s.health.health.handoff?.opencode.kind === "ready" && s.health.health.handoff.opencode.password);
   return (
     <div data-testid="handoff-sent">

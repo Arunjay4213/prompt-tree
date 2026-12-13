@@ -27,7 +27,7 @@ export const OPENCODE_TARGET: OpencodeTarget =
 // A folder the person typed: ok with its real absolute path, or a readable reason.
 type Folder = { kind: "ok"; path: string } | { kind: "refused"; reason: string };
 
-async function projectFolder(typed: string): Promise<Folder> {
+export async function projectFolder(typed: string): Promise<Folder> {
   const trimmed = typed.trim();
   if (trimmed === "") return { kind: "refused", reason: "Type the project folder first." };
   const expanded = trimmed === "~" ? homedir() : trimmed.startsWith("~/") ? join(homedir(), trimmed.slice(2)) : trimmed;
@@ -39,7 +39,7 @@ async function projectFolder(typed: string): Promise<Folder> {
 }
 
 // A path for a shell command: as it is when it is plain, otherwise in single quotes.
-function shellQuote(path: string): string {
+export function shellQuote(path: string): string {
   return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
 }
 

@@ -37,7 +37,8 @@
     "bin/",
     "dist/",
     "server/demo/sample.json",
-    "server/demo/script.json"
+    "server/demo/script.json",
+    "server/demo/project-sample.json"
   ],
   "type": "module",
   "scripts": {

@@ -1,7 +1,7 @@
 // All tree logic as pure functions over Conversation.
 // No React and no fetch in this file.
 
-import type { AskedBy, BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
+import type { AgentSessionOrigin, AgentToolLine, AgentTurn, AskedBy, BranchDecision, BranchKind, ChatMessage, Checklist, ChecklistPoint, Clip, ComparisonTable, ContextPin, Conversation, DecisionRecordUse, FinalOutput, ProjectLink, SiblingSet, SourceRef, Thread, TitleSource, Turn, Usage } from "../shared/api";
 import { plainPreview } from "./text";
 
 // Canvas geometry, shared by the layout and the card components.
@@ -495,7 +495,8 @@ export function contextPlan(conv: Conversation, threadId: string, ownTurns: numb
   }
   if (pinParts.length > 0) parts.push([PINS_INTRO, ...pinParts].join("\n\n"));
 
-  const excluded = new Set(thread.excluded ?? []);
+  // In a project conversation the agent's session holds the path, so a turn cannot be left out of it.
+  const excluded = new Set(conv.project ? [] : (thread.excluded ?? []));
   const onPath = [
     ...inheritedTurns(conv, threadId).map((x) => ({ thread: x.thread, turn: x.turn })),
     ...thread.turns.slice(0, ownTurns).map((turn) => ({ thread, turn })),
@@ -1664,6 +1665,101 @@ export function checklistTopics(checklist: Checklist): { topic: string; points: 
 // The collection changed after the split (a clip added, removed or moved): the points may not match it.
 export function checklistOutdated(conv: Conversation, checklist: Checklist): boolean {
   return checklist.clipIds.join(",") !== conv.clips.map((c) => c.id).join(",");
+}
+
+// ---------- project conversations ----------
+//
+// A conversation tied to a project folder is answered by a coding agent whose sessions hold the
+// context: each turn records the session and the user message it was answered with (Turn.agent).
+// The next turn of a path continues the session of the previous answered turn, or forks it before the
+// session's next message when something came after that turn there (shared/api.ts, AgentSessionOrigin).
+
+// none -> tied, or tied -> none (null). The folder is the real path the server checked.
+export function setProject(conv: Conversation, project: ProjectLink | null): Conversation {
+  if (project === null) {
+    const { project: _gone, ...rest } = conv;
+    return rest;
+  }
+  return { ...conv, project };
+}
+
+// The folder can be changed only while no turn was answered by the agent in it: the sessions of
+// the answered turns belong to their folder.
+export function projectChangeAllowed(conv: Conversation): Allowed {
+  const answered = conv.threads.some((t) => t.turns.some((turn) => turn.agent?.sessionId));
+  return answered ? { ok: false, reason: "The agent already answered in this folder, and its sessions belong to it. Start a new conversation for another folder." } : { ok: true };
+}
+
+// The title of a card's agent session, as it shows in the person's opencode session list.
+export function agentSessionTitle(conv: Conversation, threadId: string): string {
+  const number = pathNumbers(conv)[threadId];
+  const place = findThread(conv, threadId)?.parent === null ? "ROOT" : `branch ${number ?? "?"}`;
+  return `${conversationTitle(conv)} - ${place}`;
+}
+
+// What the server needs to answer a turn with the agent. `previous` is the session of the last
+// answered turn on the path (null when it has none: the first turn, a card that starts from a summary,
+// or turns answered before the conversation was tied). `context` is the goal, the summary start and
+// the pins, sent with the message. `transcript` is the path as text, used only when a new session
+// has to start from it.
+export type AgentRequestParts = {
+  prompt: string;
+  context: string | undefined;
+  previous: { sessionId: string; userMessageId: string } | null;
+  transcript: ChatMessage[];
+};
+
+export function agentRequestParts(conv: Conversation, turnId: string): AgentRequestParts {
+  const found = findTurn(conv, turnId);
+  if (!found) throw new Error("Turn not found");
+  const plan = contextPlan(conv, found.thread.id, found.index);
+  const sent = plan.items.filter((i): i is Extract<ContextItem, { kind: "turn" }> => i.kind === "turn" && i.state === "sent");
+  const last = sent.at(-1)?.turn.agent;
+  const previous = last?.sessionId && last.userMessageId ? { sessionId: last.sessionId, userMessageId: last.userMessageId } : null;
+  return { prompt: found.turn.prompt, context: plan.system, previous, transcript: plan.messages };
+}
+
+// waiting -> waiting with a fresh agent record (also on a retry: the old attempt's record goes).
+export function startAgentTurn(conv: Conversation, turnId: string): Conversation {
+  const agent: AgentTurn = { agent: "opencode", access: "read_only", sessionId: null, userMessageId: null, origin: null, tools: [] };
+  return updateTurn(conv, turnId, (t) => (isInFlight(t) ? { ...t, agent } : t));
+}
+
+function updateAgent(conv: Conversation, turnId: string, change: (agent: AgentTurn) => AgentTurn): Conversation {
+  return updateTurn(conv, turnId, (t) => (t.agent ? { ...t, agent: change(t.agent) } : t));
+}
+
+export function setAgentSession(conv: Conversation, turnId: string, sessionId: string, userMessageId: string, origin: AgentSessionOrigin): Conversation {
+  return updateAgent(conv, turnId, (a) => ({ ...a, sessionId, userMessageId, origin }));
+}
+
+// A tool line is added, or replaced by the newer state of the same call.
+export function setAgentTool(conv: Conversation, turnId: string, line: AgentToolLine): Conversation {
+  return updateAgent(conv, turnId, (a) => ({
+    ...a,
+    tools: a.tools.some((l) => l.id === line.id) ? a.tools.map((l) => (l.id === line.id ? line : l)) : [...a.tools, line],
+  }));
+}
+
+
+// The session that carries a card's name after a move: the one of its last answered turn.
+export function cardAgentSession(conv: Conversation, threadId: string): string | null {
+  const turn = findThread(conv, threadId)?.turns.findLast((t) => t.agent?.sessionId);
+  return turn?.agent?.sessionId ?? null;
+}
+
+// The turn a working session starts from: the card's last answered turn that has an agent session.
+export function workSessionSource(conv: Conversation, threadId: string): { turn: Turn; sessionId: string; userMessageId: string } | null {
+  const thread = findThread(conv, threadId);
+  const turn = thread?.turns.findLast((t) => canBranchFrom(t) && t.agent?.sessionId && t.agent.userMessageId);
+  if (!turn?.agent?.sessionId || !turn.agent.userMessageId) return null;
+  return { turn, sessionId: turn.agent.sessionId, userMessageId: turn.agent.userMessageId };
+}
+
+// The cards a working session can start from, the chosen branches first, then tree order.
+export function workSessionCards(conv: Conversation): Thread[] {
+  const cards = treeOrder(conv).filter((t) => workSessionSource(conv, t.id) !== null);
+  return [...cards.filter((t) => decisionOf(t).kind === "chosen"), ...cards.filter((t) => decisionOf(t).kind !== "chosen")];
 }
 
 // ---------- the agent brings you in (explorations, see "The agent brings you in" in CLAUDE.md) ----------
